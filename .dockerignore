@@ -1,0 +1,2 @@
+# Exclude local server document staging directory from Docker build context
+apps/backend/server_docs/

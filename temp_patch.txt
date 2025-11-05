@@ -1,0 +1,178 @@
+*** Begin Patch
+*** Update File: apps/backend/app/services/extraction_orchestrator.py
+@@
+-from dataclasses import dataclass
+-from typing import Dict, Iterable, List, Optional
++from dataclasses import dataclass
++from typing import Dict, Iterable, List, Optional
+ 
+ from sqlmodel import select
+ 
+ from ..models.database import session_scope
+-from ..models.entities import AgentOutput
+-from .extraction_loader import ExtractionArtifacts, DocumentExtractionDTO
++from ..models.entities import AgentOutput
++from .extraction_loader import ExtractionArtifacts, DocumentExtractionDTO, NormalizedTableDTO
+ 
+ 
+ def _target_documents(
+     documents: Iterable[DocumentExtractionDTO],
+     schema: Dict[str, object],
+@@
+-                return snapshot.schemas
+-        if snapshot.workflow_run_id is None:
+-            if latest_generic is None or snapshot.updated_at > latest_generic.updated_at:
+-                latest_generic = snapshot
+-    return latest_generic.schemas if latest_generic else None
++                return snapshot.schemas
++        if snapshot.workflow_run_id is None:
++            if latest_generic is None or snapshot.updated_at > latest_generic.updated_at:
++                latest_generic = snapshot
++    return latest_generic.schemas if latest_generic else None
+@@
+-def _normalize_payload(
+-    document: DocumentExtractionDTO,
+-    schema: Dict[str, object],
+-) -> Dict[str, object]:
+-    normalized_tables = [table.to_dict() for table in document.normalized_tables]
+-    snapshot = document.schema_snapshot or []
+-    payload = {
+-        "document_id": document.document_id,
+-        "document_filename": document.filename,
+-        "workflow_run_id": document.workflow_run_id,
+-        "schema": schema.get("definition", {}),
+-        "schema_id": schema.get("id"),
+-        "schema_confidence": schema.get("confidence"),
+-        "schema_snapshot": snapshot,
+-        "normalized_tables": normalized_tables,
+-    }
+-    return payload
++def _match_table(tables: List[NormalizedTableDTO], schema: Dict[str, object]) -> Optional[NormalizedTableDTO]:
++    if not tables:
++        return None
++    schema_title = str(schema.get("title") or "").lower()
++    if schema_title:
++        for table in tables:
++            if table.table_name.lower() == schema_title:
++                return table
++    return tables[0]
+@@
+-@dataclass
+-class ExtractionArtifacts:
+-    batch_id: str
+-    schemas: List[Dict[str, Any]]
+-    documents: List[DocumentExtractionDTO]
+-
+-    def to_dict(self) -> Dict[str, Any]:
+-        return {
+-            "batch_id": self.batch_id,
+-            "schemas": self.schemas,
+-            "documents": [doc.to_dict() for doc in self.documents],
+-        }
++@dataclass
++class ExtractionResult:
++    document_id: str
++    schema_id: str
++    payload: Dict[str, object]
++    confidence: float
+@@
+-def store_extraction_outputs(
+-    extraction_job_id: str,
+-    artifacts: ExtractionArtifacts,
+-) -> int:
++def run_extraction_agents(artifacts: ExtractionArtifacts) -> List[ExtractionResult]:
++    results: List[ExtractionResult] = []
++    for schema in artifacts.schemas:
++        target_documents = _target_documents(artifacts.documents, schema)
++        if not target_documents:
++            continue
++        schema_id = str(schema.get("id") or "")
++        schema_confidence = float(schema.get("confidence") or 0.5)
++        for document in target_documents:
++            matched_table = _match_table(document.normalized_tables, schema)
++            extracted_records = matched_table.records if matched_table else []
++            payload = {
++                "document_id": document.document_id,
++                "document_filename": document.filename,
++                "workflow_run_id": document.workflow_run_id,
++                "schema": schema.get("definition", {}),
++                "schema_id": schema_id,
++                "schema_confidence": schema_confidence,
++                "schema_snapshot": document.schema_snapshot or [],
++                "normalized_tables": [table.to_dict() for table in document.normalized_tables],
++                "extracted_records": extracted_records,
++                "source_table": matched_table.table_name if matched_table else None,
++            }
++            results.append(
++                ExtractionResult(
++                    document_id=document.document_id,
++                    schema_id=schema_id,
++                    payload=payload,
++                    confidence=schema_confidence,
++                )
++            )
++    return results
++
++
++def store_extraction_outputs(
++    extraction_job_id: str,
++    results: List[ExtractionResult],
++) -> int:
+     """Persist extraction payloads to ``agent_outputs``.
+ 
+     Returns the number of outputs stored.
+     """
+ 
+     outputs_created = 0
+     with session_scope() as session:
+-        for schema in artifacts.schemas:
+-            for document in _target_documents(artifacts.documents, schema):
+-                payload = _normalize_payload(document, schema)
+-                confidence = float(schema.get("confidence") or 0.5)
+-                schema_identifier = schema.get("id") or f"{document.document_id}-schema"
+-                # Remove existing outputs for the same job/document/schema combo.
+-                existing = session.exec(
+-                    select(AgentOutput).where(
+-                        AgentOutput.extraction_job_id == extraction_job_id,
+-                        AgentOutput.document_id == document.document_id,
+-                        AgentOutput.schema_id == str(schema_identifier),
+-                    )
+-                ).all()
+-                for row in existing:
+-                    session.delete(row)
+-                session.add(
+-                    AgentOutput(
+-                        extraction_job_id=extraction_job_id,
+-                        document_id=document.document_id,
+-                        schema_id=str(schema_identifier),
+-                        payload=payload,
+-                        confidence=confidence,
+-                    )
+-                )
+-                outputs_created += 1
++        for result in results:
++            existing = session.exec(
++                select(AgentOutput).where(
++                    AgentOutput.extraction_job_id == extraction_job_id,
++                    AgentOutput.document_id == result.document_id,
++                    AgentOutput.schema_id == result.schema_id,
++                )
++            ).all()
++            for row in existing:
++                session.delete(row)
++            session.add(
++                AgentOutput(
++                    extraction_job_id=extraction_job_id,
++                    document_id=result.document_id,
++                    schema_id=result.schema_id,
++                    payload=result.payload,
++                    confidence=result.confidence,
++                )
++            )
++            outputs_created += 1
+     return outputs_created
+ 
+-
+-__all__ = ["load_extraction_artifacts", "ExtractionArtifacts", "DocumentExtractionDTO", "NormalizedTableDTO"]
++__all__ = ["run_extraction_agents", "store_extraction_outputs", "ExtractionResult"]
+*** End Patch

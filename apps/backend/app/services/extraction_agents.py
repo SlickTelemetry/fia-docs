@@ -1,0 +1,566 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional
+
+from structlog import get_logger
+
+from .extraction_loader import DocumentExtractionDTO, NormalizedTableDTO
+from .llm import JSONCompletionClient, LLMClientError, LLMResponseFormatError
+from .agents.prompts import EXTRACTION_SYSTEM_PROMPT
+
+logger = get_logger(__name__)
+
+TRUE_VALUES = {"true", "t", "yes", "y", "1", "on"}
+FALSE_VALUES = {"false", "f", "no", "n", "0", "off"}
+IDENT_CLEANER = re.compile(r"[^a-z0-9]+")
+
+
+def _normalize_identifier(value: str | None) -> str:
+    if not value:
+        return ""
+    return IDENT_CLEANER.sub("", value.lower())
+
+
+def _candidate_field_labels(field: Dict[str, Any]) -> List[str]:
+    candidates: List[str] = []
+    name = field.get("name")
+    if isinstance(name, str):
+        candidates.append(name)
+        candidates.append(name.replace("_", " "))
+    title = field.get("title")
+    if isinstance(title, str):
+        candidates.append(title)
+    aliases = field.get("aliases")
+    if isinstance(aliases, Iterable):
+        for alias in aliases:
+            if isinstance(alias, str):
+                candidates.append(alias)
+    return [candidate for candidate in candidates if candidate]
+
+
+def _collect_columns(table: NormalizedTableDTO) -> List[str]:
+    columns: List[str] = []
+    for record in table.records:
+        if isinstance(record, dict):
+            for key in record.keys():
+                key_str = str(key).strip()
+                if key_str and key_str not in columns:
+                    columns.append(key_str)
+        elif isinstance(record, list):
+            for index, _ in enumerate(record):
+                label = f"column_{index + 1}"
+                if label not in columns:
+                    columns.append(label)
+    if isinstance(table.schema, dict):
+        for key in table.schema.keys():
+            key_str = str(key).strip()
+            if key_str and key_str not in columns:
+                columns.append(key_str)
+    return columns
+
+
+def _coerce_value(value: Any, field_type: Optional[str]) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned == "":
+            return None
+    else:
+        cleaned = value
+
+    if field_type in {"integer", "number"}:
+        if isinstance(cleaned, (int, float)):
+            return cleaned
+        if isinstance(cleaned, str):
+            candidate = cleaned.replace(",", "").replace(" ", "")
+            try:
+                return int(candidate) if field_type == "integer" else float(candidate)
+            except ValueError:
+                return cleaned
+        return cleaned
+
+    if field_type == "boolean":
+        if isinstance(cleaned, bool):
+            return cleaned
+        if isinstance(cleaned, (int, float)):
+            return bool(cleaned)
+        if isinstance(cleaned, str):
+            lowered = cleaned.lower()
+            if lowered in TRUE_VALUES:
+                return True
+            if lowered in FALSE_VALUES:
+                return False
+        return cleaned
+
+    if field_type in {"date", "datetime"}:
+        return str(cleaned).strip()
+
+    if isinstance(cleaned, str):
+        return cleaned.strip()
+    return cleaned
+
+
+@dataclass
+class TableMatch:
+    table: NormalizedTableDTO
+    matched_columns: Dict[str, str]
+    unmatched_fields: List[str]
+    coverage: float
+    columns: List[str] = field(default_factory=list)
+
+    @property
+    def matched_fields(self) -> List[str]:
+        return list(self.matched_columns.keys())
+
+
+@dataclass
+class AgentExtractionOutcome:
+    records: List[Dict[str, Any]]
+    matched_fields: List[str]
+    missing_fields: List[str]
+    source_tables: List[Dict[str, Any]]
+    strategy: str
+    confidence: Optional[float] = None
+    notes: Optional[str] = None
+    metrics: Dict[str, Any] = field(default_factory=dict)
+    llm: Dict[str, Any] = field(default_factory=dict)
+
+    def to_payload(self) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "records": self.records,
+            "matched_fields": self.matched_fields,
+            "missing_fields": self.missing_fields,
+            "source_tables": self.source_tables,
+            "strategy": self.strategy,
+        }
+        if self.confidence is not None:
+            payload["confidence"] = self.confidence
+        if self.notes:
+            payload["notes"] = self.notes
+        if self.metrics:
+            payload["metrics"] = self.metrics
+        if self.llm:
+            payload["llm"] = self.llm
+        return payload
+
+
+class ExtractionAgentService:
+    """Runs specialized agents to extract schema-aligned data."""
+
+    def __init__(self, llm_runner: Optional[JSONCompletionClient], *, max_records: int = 200) -> None:
+        self._llm_runner = llm_runner
+        self._max_records = max_records
+
+    def extract(
+        self,
+        *,
+        schema_definition: Dict[str, Any],
+        document: DocumentExtractionDTO,
+    ) -> AgentExtractionOutcome:
+        fields = self._prepare_fields(schema_definition)
+        if not fields:
+            return AgentExtractionOutcome(
+                records=[],
+                matched_fields=[],
+                missing_fields=[],
+                source_tables=[],
+                strategy="empty_schema",
+                confidence=0.0,
+                notes="Schema definition did not include any fields.",
+                metrics={"field_count": 0},
+            )
+
+        tables = list(document.normalized_tables)
+        if not tables:
+            return AgentExtractionOutcome(
+                records=[],
+                matched_fields=[],
+                missing_fields=[field["name"] for field in fields],
+                source_tables=[],
+                strategy="no_tables",
+                confidence=0.0,
+                notes="No normalized tables available for this document.",
+                metrics={"field_count": len(fields)},
+            )
+
+        matches = [self._score_table(table, fields) for table in tables]
+        best_match = self._select_best_match(matches)
+
+        heuristic_outcome = self._project_from_match(
+            best_match=best_match,
+            matches=matches,
+            fields=fields,
+        )
+
+        if not self._llm_runner:
+            return heuristic_outcome
+
+        refined = self._refine_with_llm(
+            schema_definition=schema_definition,
+            document=document,
+            fields=fields,
+            heuristic_outcome=heuristic_outcome,
+            matches=matches,
+        )
+        return refined or heuristic_outcome
+
+    # ------------------------------------------------------------------ Internals
+
+    @staticmethod
+    def _prepare_fields(schema_definition: Dict[str, Any]) -> List[Dict[str, Any]]:
+        raw_fields = schema_definition.get("fields")
+        if not isinstance(raw_fields, list):
+            return []
+        prepared: List[Dict[str, Any]] = []
+        for entry in raw_fields:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            normalized = entry.copy()
+            normalized["name"] = name.strip()
+            prepared.append(normalized)
+        return prepared
+
+    def _score_table(self, table: NormalizedTableDTO, fields: List[Dict[str, Any]]) -> TableMatch:
+        candidate_columns = _collect_columns(table)
+        normalized_columns = {_normalize_identifier(col): col for col in candidate_columns if col}
+        matched: Dict[str, str] = {}
+        used_columns: set[str] = set()
+
+        for field in fields:
+            field_name = field["name"]
+            candidates = _candidate_field_labels(field)
+            column_for_field = self._match_field_to_column(candidates, normalized_columns, used_columns)
+            if column_for_field:
+                matched[field_name] = column_for_field
+                used_columns.add(column_for_field)
+
+        unmatched = [field["name"] for field in fields if field["name"] not in matched]
+        coverage = len(matched) / len(fields) if fields else 0.0
+        return TableMatch(
+            table=table,
+            matched_columns=matched,
+            unmatched_fields=unmatched,
+            coverage=coverage,
+            columns=candidate_columns,
+        )
+
+    @staticmethod
+    def _match_field_to_column(
+        candidates: List[str],
+        normalized_columns: Dict[str, str],
+        used_columns: set[str],
+    ) -> Optional[str]:
+        normalized_candidates = [_normalize_identifier(candidate) for candidate in candidates]
+        for candidate in normalized_candidates:
+            if not candidate:
+                continue
+            column = normalized_columns.get(candidate)
+            if column and column not in used_columns:
+                return column
+
+        # Attempt partial match
+        for candidate in normalized_candidates:
+            if not candidate:
+                continue
+            for normalized_column, original in normalized_columns.items():
+                if original in used_columns:
+                    continue
+                if candidate in normalized_column:
+                    return original
+        return None
+
+    @staticmethod
+    def _select_best_match(matches: List[TableMatch]) -> Optional[TableMatch]:
+        if not matches:
+            return None
+        matches_sorted = sorted(
+            matches,
+            key=lambda match: (
+                match.coverage,
+                len(match.matched_columns),
+                len(match.table.records),
+            ),
+            reverse=True,
+        )
+        return matches_sorted[0]
+
+    def _project_from_match(
+        self,
+        *,
+        best_match: Optional[TableMatch],
+        matches: List[TableMatch],
+        fields: List[Dict[str, Any]],
+    ) -> AgentExtractionOutcome:
+        source_tables = self._build_source_table_summary(matches, best_match)
+        field_names = [field["name"] for field in fields]
+
+        if best_match is None:
+            return AgentExtractionOutcome(
+                records=[],
+                matched_fields=[],
+                missing_fields=field_names,
+                source_tables=source_tables,
+                strategy="no_match",
+                confidence=0.0,
+                notes="No viable normalized tables matched the schema fields.",
+                metrics={"field_count": len(field_names)},
+            )
+
+        projected_records = self._project_records(best_match, fields)
+        coverage = best_match.coverage
+        matched_fields = best_match.matched_fields
+        missing_fields = [field for field in field_names if field not in matched_fields]
+        confidence = coverage if projected_records else coverage * 0.5
+
+        metrics = {
+            "coverage": round(coverage, 4),
+            "record_count": len(projected_records),
+            "field_count": len(field_names),
+            "matched_fields": matched_fields,
+        }
+
+        strategy = "table_projection" if matched_fields else "table_detected_no_fields"
+        notes = None
+        if not matched_fields:
+            notes = "Normalized tables were present but none aligned with the requested schema fields."
+
+        return AgentExtractionOutcome(
+            records=projected_records,
+            matched_fields=matched_fields,
+            missing_fields=missing_fields,
+            source_tables=source_tables,
+            strategy=strategy,
+            confidence=round(confidence, 4),
+            notes=notes,
+            metrics=metrics,
+        )
+
+    def _project_records(self, match: TableMatch, fields: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not match.table.records:
+            return []
+
+        projected: List[Dict[str, Any]] = []
+        field_types = {field["name"]: field.get("type") for field in fields}
+
+        for record in match.table.records[: self._max_records]:
+            if not isinstance(record, dict):
+                continue
+            projected_row: Dict[str, Any] = {}
+            for field in fields:
+                field_name = field["name"]
+                column = match.matched_columns.get(field_name)
+                raw_value = record.get(column) if column else None
+                projected_row[field_name] = _coerce_value(raw_value, field_types.get(field_name))
+            projected.append(projected_row)
+        return projected
+
+    def _build_source_table_summary(
+        self,
+        matches: List[TableMatch],
+        best_match: Optional[TableMatch],
+    ) -> List[Dict[str, Any]]:
+        summaries: List[Dict[str, Any]] = []
+        for match in matches:
+            table = match.table
+            summary: Dict[str, Any] = {
+                "table_name": table.table_name,
+                "record_count": len(table.records),
+                "page_number": table.page_number,
+                "element_id": table.element_id,
+                "coverage": round(match.coverage, 4),
+                "matched_columns": match.matched_columns,
+            }
+            if match.columns:
+                summary["columns"] = match.columns[:25]
+            if best_match and match.table is best_match.table:
+                summary["selected"] = True
+            summaries.append(summary)
+        return summaries
+
+    # ------------------------------------------- LLM refinement helpers
+
+    def _refine_with_llm(
+        self,
+        *,
+        schema_definition: Dict[str, Any],
+        document: DocumentExtractionDTO,
+        fields: List[Dict[str, Any]],
+        heuristic_outcome: AgentExtractionOutcome,
+        matches: List[TableMatch],
+    ) -> Optional[AgentExtractionOutcome]:
+        candidate_tables = self._candidate_tables_for_llm(matches, heuristic_outcome)
+        if not candidate_tables:
+            return None
+
+        payload = {
+            "document": {
+                "id": document.document_id,
+                "filename": document.filename,
+                "workflow_run_id": document.workflow_run_id,
+            },
+            "schema": schema_definition,
+            "normalized_tables": [table.to_preview_dict(record_limit=6) for table in candidate_tables],
+            "projected_records": heuristic_outcome.records[:6],
+        }
+
+        try:
+            response = self._llm_runner.generate_json(
+                system_prompt=EXTRACTION_SYSTEM_PROMPT,
+                user_prompt=json.dumps(payload),
+            )
+        except (LLMClientError, LLMResponseFormatError, ValueError, TypeError) as exc:
+            logger.warning(
+                "LLM extraction failed; falling back to heuristic projection",
+                document_id=document.document_id,
+                error=str(exc),
+            )
+            return None
+
+        validated = self._validate_llm_response(response, fields)
+        if validated is None:
+            return None
+
+        merged_source_tables = self._merge_source_tables(
+            heuristic_outcome.source_tables,
+            validated.get("source_tables"),
+        )
+        merged_metrics = self._merge_metrics(
+            heuristic_outcome.metrics,
+            validated.get("metrics"),
+        )
+
+        confidence = validated.get("confidence")
+        if isinstance(confidence, (int, float)):
+            confidence_value = float(confidence)
+        else:
+            confidence_value = heuristic_outcome.confidence
+
+        return AgentExtractionOutcome(
+            records=validated["records"],
+            matched_fields=validated.get("matched_fields", heuristic_outcome.matched_fields),
+            missing_fields=validated.get("missing_fields", heuristic_outcome.missing_fields),
+            source_tables=merged_source_tables,
+            strategy="llm_projection",
+            confidence=confidence_value,
+            notes=validated.get("notes", heuristic_outcome.notes),
+            metrics=merged_metrics,
+            llm={"used": True},
+        )
+
+    def _candidate_tables_for_llm(
+        self,
+        matches: List[TableMatch],
+        heuristic_outcome: AgentExtractionOutcome,
+    ) -> List[NormalizedTableDTO]:
+        if not matches:
+            return []
+        sorted_matches = sorted(
+            matches,
+            key=lambda match: (
+                match.coverage,
+                len(match.table.records),
+            ),
+            reverse=True,
+        )
+        top_match = sorted_matches[0]
+        if top_match.coverage > 0 or heuristic_outcome.records:
+            return [top_match.table]
+        return [match.table for match in sorted_matches[:2]]
+
+    def _validate_llm_response(
+        self,
+        response: Any,
+        fields: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        if not isinstance(response, dict):
+            return None
+
+        records = response.get("records")
+        if not isinstance(records, list):
+            return None
+
+        allowed_names = {field["name"] for field in fields}
+        sanitized_records: List[Dict[str, Any]] = []
+        for record in records[: self._max_records]:
+            if not isinstance(record, dict):
+                continue
+            sanitized: Dict[str, Any] = {}
+            for key, value in record.items():
+                key_str = str(key)
+                if key_str in allowed_names:
+                    field_type = next((field.get("type") for field in fields if field["name"] == key_str), None)
+                    sanitized[key_str] = _coerce_value(value, field_type)
+            for name in allowed_names:
+                sanitized.setdefault(name, None)
+            sanitized_records.append(sanitized)
+
+        matched_fields = response.get("matched_fields")
+        if not isinstance(matched_fields, list):
+            matched_fields = [name for name, values in sanitized_records[0].items()] if sanitized_records else []
+
+        missing_fields = response.get("missing_fields")
+        if not isinstance(missing_fields, list):
+            missing_fields = [name for name in allowed_names if name not in matched_fields]
+
+        payload: Dict[str, Any] = {
+            "records": sanitized_records,
+            "matched_fields": [str(item) for item in matched_fields],
+            "missing_fields": [str(item) for item in missing_fields],
+        }
+
+        notes = response.get("notes")
+        if isinstance(notes, str):
+            payload["notes"] = notes
+
+        confidence = response.get("confidence")
+        if isinstance(confidence, (int, float)):
+            payload["confidence"] = float(confidence)
+
+        metrics = response.get("metrics")
+        if isinstance(metrics, dict):
+            payload["metrics"] = metrics
+
+        source_tables = response.get("source_tables")
+        if isinstance(source_tables, list):
+            payload["source_tables"] = [
+                entry for entry in source_tables if isinstance(entry, dict)
+            ]
+
+        return payload
+
+    @staticmethod
+    def _merge_source_tables(
+        heuristic_tables: List[Dict[str, Any]],
+        llm_tables: Optional[List[Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        if not llm_tables:
+            return heuristic_tables
+        merged = list(heuristic_tables)
+        index = {entry.get("table_name"): entry for entry in merged if entry.get("table_name")}
+        for llm_entry in llm_tables:
+            name = llm_entry.get("table_name")
+            if name in index:
+                index[name]["llm"] = llm_entry
+            else:
+                merged.append(llm_entry)
+        return merged
+
+    @staticmethod
+    def _merge_metrics(
+        heuristic_metrics: Dict[str, Any],
+        llm_metrics: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        merged = dict(heuristic_metrics or {})
+        if isinstance(llm_metrics, dict):
+            merged.update(llm_metrics)
+        return merged
+
+
+__all__ = ["ExtractionAgentService", "AgentExtractionOutcome", "TableMatch"]

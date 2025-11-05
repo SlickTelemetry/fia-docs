@@ -1,0 +1,34 @@
+services:
+  backend:
+    command: poetry run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ../apps/backend:/app/apps/backend
+      - ../packages/common:/app/packages/common
+      - ../apps/backend/server_docs:/app/apps/backend/server_docs
+    environment:
+      UVICORN_RELOAD: "1"
+
+  worker:
+    command: poetry run celery -A app.workers.celery_app.celery_app worker --loglevel=info --pool=solo
+    volumes:
+      - ../apps/backend:/app/apps/backend
+      - ../packages/common:/app/packages/common
+      - ../apps/backend/server_docs:/app/apps/backend/server_docs
+
+  frontend:
+    build:
+      context: ../
+      dockerfile: infra/dockerfiles/frontend.Dockerfile
+      target: builder
+    command: pnpm --filter frontend dev --host 0.0.0.0 --port 4173
+    volumes:
+      - ../package.json:/app/package.json:ro
+      - ../pnpm-lock.yaml:/app/pnpm-lock.yaml:ro
+      - ../pnpm-workspace.yaml:/app/pnpm-workspace.yaml:ro
+      - ../tsconfig.base.json:/app/tsconfig.base.json:ro
+      - ../packages/common:/app/packages/common
+      - ../apps/frontend:/app/apps/frontend
+    ports:
+      - "5173:4173"
+    depends_on:
+      - backend
