@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     celery_result_backend: AnyUrl | str | None = Field(default=None, env="CELERY_RESULT_BACKEND")
     internal_api_url: AnyUrl | str = Field("http://backend:8000", env="INTERNAL_API_URL")
     server_source_directory: str = Field(str((BACKEND_DIR / "server_docs").resolve()), env="SERVER_SOURCE_DIRECTORY")
+    enable_nicegui: bool = Field(True, env="ENABLE_NICEGUI")
+    nicegui_base_path: str = Field("/ui", env="NICEGUI_BASE_PATH")
 
 @lru_cache
 def get_settings() -> Settings:

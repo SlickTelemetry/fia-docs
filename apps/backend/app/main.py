@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api.routes import api_router
 from .core.config import settings
 from .core.dependencies import get_progress_manager
+from .nicegui import init_nicegui
 
 app = FastAPI(
     title="AI Document Intelligence API",
@@ -20,6 +21,9 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+
+if settings.enable_nicegui:
+    init_nicegui(app, settings)
 
 progress_manager = get_progress_manager()
 

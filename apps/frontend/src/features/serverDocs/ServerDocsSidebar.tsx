@@ -140,7 +140,9 @@ export const ServerDocsSidebar = ({ batchId, ensureBatch, onBatchResolved, class
             {drawerOpen && (
               <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto pr-2 text-slate-300">
                 {Array.from(selectedPaths).map((path) => (
-                  <li key={path} className="truncate">{path}</li>
+                  <li key={path} className="block truncate">
+                    {path}
+                  </li>
                 ))}
               </ul>
             )}
@@ -224,9 +226,9 @@ const DocumentTreeNode = ({
         <button
           type="button"
           onClick={() => setOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between rounded px-2 py-1 text-left font-medium text-slate-200 hover:bg-slate-800/60"
+          className="flex w-full min-w-0 items-center justify-between rounded px-2 py-1 text-left font-medium text-slate-200 hover:bg-slate-800/60"
         >
-          <span className="truncate">{node.name}</span>
+          <span className="block truncate">{node.name}</span>
           <span className="text-xs text-slate-500">{open ? "−" : "+"}</span>
         </button>
         {open && node.children && node.children.length > 0 && (
@@ -244,11 +246,11 @@ const DocumentTreeNode = ({
       <button
         type="button"
         onClick={() => onToggle(node.path)}
-        className={`flex w-full flex-col rounded px-2 py-1 text-left ${
+        className={`flex w-full min-w-0 flex-col rounded px-2 py-1 text-left ${
           isSelected ? "border border-emerald-500 bg-emerald-500/10" : "hover:bg-slate-800/60"
         }`}
       >
-        <span className="truncate text-slate-200">{node.name}</span>
+        <span className="block truncate text-slate-200">{node.name}</span>
         <span className="text-xs text-slate-500">
           {formatSize(node.size_bytes)}
           {formattedDate ? ` · ${formattedDate}` : ""}
