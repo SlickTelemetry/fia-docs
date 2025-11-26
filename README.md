@@ -5,6 +5,7 @@ Document intelligence platform that ingests source files, generates human-friend
 ## Tech Stack
 - **Backend:** FastAPI, SQLModel, Celery, PostgreSQL, Redis, MinIO
 - **Frontend:** React, Vite, Tailwind CSS, React Query
+- **Python UI:** NiceGUI console mounted at `/ui` for operations teams
 - **Tooling:** Poetry, pnpm, Docker Compose, Alembic, LangChain
 
 ## Quick Start (Docker Compose)
@@ -27,6 +28,7 @@ The fastest way to run the full stack is via the provided Compose file, which pr
       docker compose -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up --build
       ```
    The backend is available at `http://localhost:8000`, the frontend at `http://localhost:5173`, and the MinIO console at `http://localhost:9001` (user/pass `minioadmin`).
+   The Python NiceGUI console mirrors the React app and is reachable at `http://localhost:8000/ui` whenever the backend is running with `ENABLE_NICEGUI=true` (default).
 
 3. Apply database migrations (once the containers are up):
    ```bash
