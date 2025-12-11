@@ -37,6 +37,8 @@ class OpenLMConfig:
     model: str
     api_key: str | None = None
     timeout_seconds: float = 45.0
+    max_output_tokens: int = 800  # can be overridden via settings
+    context_window: int = 4096    # model context length
 
 
 class OpenLMClient(JSONCompletionClient):
@@ -80,12 +82,18 @@ class OpenLMClient(JSONCompletionClient):
                 {"role": "user", "content": user_prompt or ""},
             ]
 
+        prompt_budget = max(
+            512,
+            self._config.context_window - self._config.max_output_tokens - 256,  # leave buffer for system tokens
+        )
+        trimmed_messages = _trim_chat_messages(chat_messages, token_budget=prompt_budget)
+
         payload = {
             "model": self._config.model,
-            "messages": chat_messages,
+            "messages": trimmed_messages,
             # Encourage deterministic, schema-compliant output.
             "temperature": 0.1,
-            "max_tokens": 1200,
+            "max_tokens": min(self._config.max_output_tokens, max(1, self._config.context_window - 256)),
         }
 
         try:
@@ -113,6 +121,43 @@ class OpenLMClient(JSONCompletionClient):
         except json.JSONDecodeError as exc:
             logger.error("OpenLM response was not valid JSON", raw_content=content)
             raise LLMResponseFormatError("OpenLM response was not valid JSON") from exc
+
+
+def _approx_token_len(text: str) -> int:
+    # Rough 4-char-per-token heuristic to stay under small context windows.
+    return max(1, len(text) // 4)
+
+
+def _trim_chat_messages(messages: List[Dict[str, Any]], token_budget: int) -> List[Dict[str, Any]]:
+    """Ensure chat prompt stays within a rough token budget by dropping oldest non-system and trimming the last message."""
+    system_messages = [m for m in messages if m.get("role") == "system"]
+    other_messages = [m for m in messages if m.get("role") != "system"]
+
+    def total_tokens(parts: List[Dict[str, Any]]) -> int:
+        return sum(_approx_token_len(str(m.get("content", ""))) for m in parts)
+
+    while system_messages + other_messages and total_tokens(system_messages + other_messages) > token_budget and len(
+        other_messages
+    ) > 1:
+        other_messages.pop(0)
+
+    if system_messages + other_messages and total_tokens(system_messages + other_messages) > token_budget and other_messages:
+        last = other_messages[-1]
+        remaining = token_budget - total_tokens(system_messages + other_messages[:-1])
+        if remaining <= 0:
+            other_messages.pop(0)
+        else:
+            max_chars = max(256, remaining * 4)
+            last["content"] = str(last.get("content", ""))[:max_chars]
+
+    trimmed = system_messages + other_messages
+    logger.debug(
+        "Trimmed chat messages to fit context budget",
+        token_budget=token_budget,
+        approx_tokens=sum(_approx_token_len(str(m.get("content", ""))) for m in trimmed),
+        message_count=len(trimmed),
+    )
+    return trimmed
 
 
 def _sanitize_json_content(raw: str) -> str:

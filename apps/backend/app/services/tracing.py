@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from time import perf_counter
+from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
 from langchain.callbacks.base import BaseCallbackHandler
@@ -93,17 +94,26 @@ class LangChainLoggingCallback(BaseCallbackHandler):
         self._start_time: Optional[float] = None
         self._span = None
 
+    def _coerce_to_dict(self, value: Any) -> Dict[str, Any]:
+        if value is None:
+            return {}
+        if isinstance(value, Mapping):
+            return dict(value)
+        # If LangChain passes a primitive or list, wrap so logging doesn't break.
+        return {"value": value}
+
     def on_chain_start(self, serialized: Dict[str, Any], inputs: Dict[str, Any], **kwargs: Any) -> None:
         self._start_time = perf_counter()
+        input_dict = self._coerce_to_dict(inputs)
         logger.info(
             "langchain.run.start",
             run=self._run_name,
             metadata=self._metadata,
-            input_keys=list(inputs.keys()),
+            input_keys=list(input_dict.keys()),
         )
 
         if _TRACER is not None:
-            attributes = {f"input.{key}": str(value) for key, value in inputs.items()}
+            attributes = {f"input.{key}": str(value) for key, value in input_dict.items()}
             attributes.update({f"metadata.{key}": str(value) for key, value in self._metadata.items()})
             span = _TRACER.start_span(self._run_name, attributes=attributes)
             self._span = span
@@ -113,16 +123,18 @@ class LangChainLoggingCallback(BaseCallbackHandler):
         if self._start_time is not None:
             duration = perf_counter() - self._start_time
 
+        output_dict = self._coerce_to_dict(outputs)
+
         logger.info(
             "langchain.run.end",
             run=self._run_name,
             metadata=self._metadata,
             duration_seconds=duration,
-            output_keys=list(outputs.keys()),
+            output_keys=list(output_dict.keys()),
         )
 
         if self._span is not None:
-            for key, value in outputs.items():
+            for key, value in output_dict.items():
                 self._span.set_attribute(f"output.{key}", str(value))
             if duration is not None:
                 self._span.set_attribute("duration.seconds", duration)

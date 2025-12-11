@@ -39,7 +39,8 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
     def notify(message: str, **kwargs) -> None:
         if client is None:
             return
-        ui.notify(message, client=client, **kwargs)
+        with client:
+            ui.notify(message, **kwargs)
 
     columns = [
         {"name": "filename", "label": "Filename", "field": "filename"},
@@ -98,15 +99,19 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
             else:
                 ui.label("No summary available yet.").classes("text-sm text-slate-500 mt-2")
             with ui.row().classes("mt-3 gap-3"):
+                async def handle_start_analysis(document_id: str) -> None:
+                    await start_ready_documents([document_id])
+
+                async def handle_reset_summary(target: DocumentSummary) -> None:
+                    await remove_summary(target)
+
                 ui.button(
                     "Start analysis",
-                    on_click=lambda: asyncio.create_task(
-                        start_ready_documents([document.document_id])
-                    ),
+                    on_click=lambda doc_id=document.document_id: handle_start_analysis(doc_id),
                 ).classes("bg-emerald-500 text-slate-950")
                 ui.button(
                     "Reset summary",
-                    on_click=lambda: asyncio.create_task(remove_summary(document)),
+                    on_click=lambda target=document: handle_reset_summary(target),
                 ).classes("bg-rose-600 text-slate-100")
             workflow_container = ui.column().classes(
                 "mt-4 w-full rounded-lg border border-slate-800 bg-slate-950/40 p-3"
@@ -172,12 +177,18 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
 
     table.on("rowClick", lambda e: _handle_row_click(e, state, dialog, open_detail_dialog))
 
+    async def handle_start_ready_documents() -> None:
+        await start_ready_documents(None)
+
+    async def handle_refresh() -> None:
+        await sync_documents()
+
     with ui.row().classes("mt-4 gap-3"):
         ui.button(
             "Start analysis for ready documents",
-            on_click=lambda: asyncio.create_task(start_ready_documents(None)),
+            on_click=handle_start_ready_documents,
         ).classes("bg-emerald-500 text-slate-950")
-        ui.button("Refresh", on_click=lambda: asyncio.create_task(sync_documents())).props("flat")
+        ui.button("Refresh", on_click=handle_refresh).props("flat")
 
 
 def _row_from_document(document: DocumentSummary) -> Dict[str, str]:

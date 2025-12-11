@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     openlm_api_base: str | None = Field(default=None, env="OPENLM_API_BASE")
     openlm_api_key: str | None = Field(default=None, env="OPENLM_API_KEY")
     openlm_model: str = Field("openlm/llama-3-8b-instruct", env="OPENLM_MODEL")
+    openlm_context_window: int = Field(4096, env="OPENLM_CONTEXT_WINDOW")
+    openlm_max_output_tokens: int = Field(800, env="OPENLM_MAX_OUTPUT_TOKENS")
     openlm_vision_api_base: str | None = Field(default=None, env="OPENLM_VISION_API_BASE")
     openlm_vision_api_key: str | None = Field(default=None, env="OPENLM_VISION_API_KEY")
     openlm_vision_model: str = Field("google/gemma-3-12b", env="OPENLM_VISION_MODEL")

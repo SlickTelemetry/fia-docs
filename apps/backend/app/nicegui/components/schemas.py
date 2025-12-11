@@ -49,8 +49,13 @@ def render_schema_panel(state: BatchSessionState, ensure_batch: Callable[[], Awa
                     _render_card_variant(state, variant, toggle_selection)
         elif view_state["value"] == "json":
             with container:
-                ui.code(
+                serialized = json.dumps(
                     [variant.model_dump() for variant in variants],
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                ui.code(
+                    serialized,
                     language="json",
                 ).classes("w-full bg-slate-950/60 text-xs")
         else:

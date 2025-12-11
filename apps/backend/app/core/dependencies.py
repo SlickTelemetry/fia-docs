@@ -75,6 +75,8 @@ def _build_llm_client() -> Optional[JSONCompletionClient]:
             base_url=settings.openlm_api_base,
             api_key=settings.openlm_api_key,
             model=settings.openlm_model,
+            context_window=settings.openlm_context_window,
+            max_output_tokens=settings.openlm_max_output_tokens,
         )
         return OpenLMClient(config)
     if provider and provider != "openai":
@@ -91,6 +93,8 @@ def _build_vision_client() -> Optional[JSONCompletionClient]:
         base_url=base,
         api_key=settings.openlm_vision_api_key,
         model=model,
+        context_window=settings.openlm_context_window,
+        max_output_tokens=settings.openlm_max_output_tokens,
     )
     return OpenLMClient(config)
 
