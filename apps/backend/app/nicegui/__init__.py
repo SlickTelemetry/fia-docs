@@ -26,7 +26,6 @@ def _patch_timer_cleanup() -> None:
                     # Element already removed; ignore
                     pass
         except Exception as exc:  # pragma: no cover - defensive guard
-            # If something unexpected happens, fall back to original behavior if it exists
             if callable(original_cleanup):
                 original_cleanup(self)
             else:
