@@ -38,8 +38,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
+      HF_HOME: /root/.cache/huggingface
+      HUGGINGFACE_HUB_CACHE: /root/.cache/huggingface
     volumes:
       - ../apps/backend/server_docs:/app/apps/backend/server_docs
+      - huggingface_cache:/root/.cache/huggingface
     depends_on:
       - postgres
       - redis
@@ -59,8 +62,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
+      HF_HOME: /root/.cache/huggingface
+      HUGGINGFACE_HUB_CACHE: /root/.cache/huggingface
     volumes:
       - ../apps/backend/server_docs:/app/apps/backend/server_docs
+      - huggingface_cache:/root/.cache/huggingface
     depends_on:
       - backend
       - redis
@@ -80,3 +86,4 @@ services:
 volumes:
   postgres_data:
   minio_data:
+  huggingface_cache:

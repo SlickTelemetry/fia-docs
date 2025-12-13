@@ -44,6 +44,12 @@ const STATUS_TEXT: Record<ProgressStatus, string> = {
   failed: "text-rose-400"
 };
 
+const toPercent = (value?: number): number | undefined => {
+  if (typeof value !== "number" || Number.isNaN(value)) return undefined;
+  const percent = value <= 1 ? value * 100 : value;
+  return Math.max(0, Math.min(100, percent));
+};
+
 const summarizeMetrics = (payload?: Record<string, unknown>): string | null => {
   if (!payload) return null;
   const metrics = (payload.metrics as WorkflowMetrics | undefined) ??
@@ -129,7 +135,7 @@ export const ProgressTimeline = ({ batchId, uploads, className }: Props) => {
       const status =
         (last?.status as ProgressStatus | undefined) ??
         (stageEvents.length ? "processing" : "pending");
-      const reportedProgress = typeof last?.progress === "number" ? last.progress : undefined;
+      const reportedProgress = toPercent(last?.progress);
       const derivedProgress =
         status === "completed" || status === "failed"
           ? 100
@@ -181,8 +187,9 @@ export const ProgressTimeline = ({ batchId, uploads, className }: Props) => {
                 const statusClass = STATUS_TEXT[status];
                 const dotClass = STATUS_COLOR[status];
                 const message = event.message ?? "Stage update received";
+                const progressValue = toPercent(event.progress);
                 const progressLabel =
-                  typeof event.progress === "number" ? `${Math.round(event.progress)}%` : null;
+                  typeof progressValue === "number" ? `${Math.round(progressValue)}%` : null;
                 const metricsLabel = summarizeMetrics(event.payload as Record<string, unknown> | undefined);
                 const key = `${event.timestamp ?? "no-ts"}-${event.stage}-${event.status ?? "no-status"}-${index}`;
                 return (
@@ -223,9 +230,9 @@ export const ProgressTimeline = ({ batchId, uploads, className }: Props) => {
             <span className="w-40 text-sm font-medium capitalize text-slate-300">
               {formatStageLabel(stage)}
             </span>
-            <div className="flex-1 rounded-full bg-slate-800">
+            <div className="flex-1 h-3 rounded-full bg-slate-800">
               <div
-                className={`h-2 rounded-full transition-all ${STATUS_COLOR[status]}`}
+                className={`h-3 rounded-full transition-all ${STATUS_COLOR[status]}`}
                 style={{ width: `${status === "pending" ? 3 : Math.max(progress, 8)}%` }}
               />
             </div>

@@ -6,7 +6,7 @@ from ..state import BatchSessionState
 
 
 def render_recent_activity(state: BatchSessionState):
-    with ui.card().classes("w-full bg-slate-900/60 border border-slate-800 text-slate-100 h-full"):
+    with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100 h-full"):
         ui.label("Recent Activity").classes("text-lg font-semibold")
         ui.label("Live feed for the active batch.").classes("text-sm text-slate-400")
         event_list = ui.column().classes(

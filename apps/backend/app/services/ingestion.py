@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import re
 import shutil
 import tempfile
 import asyncio
@@ -233,13 +234,29 @@ class IngestionService:
                     ocr_languages="eng",
                 )
             except Exception as exc:
-                logger.warning("partition_pdf failed; falling back to plain text", exc_info=exc)
-                text = path.read_text(encoding="utf-8", errors="ignore")
-                return ExtractedDocument(
-                    text=text,
-                    word_count=len(text.split()),
-                    character_count=len(text),
-                )
+                logger.warning("partition_pdf failed; retrying with fast strategy", exc_info=exc)
+                try:
+                    elements = partition_pdf(
+                        filename=str(path),
+                        strategy="fast",
+                        infer_table_structure=False,
+                        extract_images_in_pdf=False,
+                        include_page_breaks=False,
+                        ocr_languages="eng",
+                    )
+                except Exception as fallback_exc:
+                    logger.warning(
+                        "partition_pdf fast strategy failed; using sanitized plain text",
+                        exc_info=fallback_exc,
+                    )
+                    text = self._sanitize_pdf_text(
+                        path.read_text(encoding="utf-8", errors="ignore")
+                    )
+                    return ExtractedDocument(
+                        text=text,
+                        word_count=len(text.split()),
+                        character_count=len(text),
+                    )
 
             text_fragments: list[str] = []
             artifact_index = 0
@@ -313,6 +330,21 @@ class IngestionService:
             tables=tables,
             images=images,
         )
+
+    def _sanitize_pdf_text(self, raw_text: str) -> str:
+        """Remove PDF headers and non-printable noise from plain-text fallback."""
+        if not raw_text:
+            return ""
+        cleaned = raw_text
+        # Drop leading PDF header objects to avoid summaries starting with %PDF-1.x blobs.
+        cleaned = re.sub(r"(?is)^%PDF-[0-9.]+.*?endobj", " ", cleaned, count=1)
+        # Strip control characters.
+        cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", cleaned)
+        # Collapse excessive whitespace while keeping paragraph breaks.
+        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+        if lines:
+            cleaned = "\n\n".join(lines)
+        return cleaned.strip()
 
     def _extract_from_docx(self, path: Path, document_id: str | None = None) -> ExtractedDocument:
         layout_elements: list[LayoutElement] = []

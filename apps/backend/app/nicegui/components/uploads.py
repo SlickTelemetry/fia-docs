@@ -38,7 +38,7 @@ async def _handle_upload(
 
 
 def render_upload_panel(state: BatchSessionState, ensure_batch: Callable[[], Awaitable[str]]):
-    with ui.card().classes("w-full bg-slate-900/60 border border-slate-800 text-slate-100"):
+    with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100"):
         ui.label("Upload Documents").classes("text-lg font-semibold")
         ui.label("Drag & drop files below or click to browse.").classes("text-sm text-slate-400")
         upload_table = UploadStatusTable(state)
@@ -71,7 +71,11 @@ class UploadStatusTable:
             {"name": "error", "label": "Error", "field": "error", "align": "left"},
         ]
         rows = [item.__dict__ for item in self._state.uploads]
-        self._table = ui.table(columns=columns, rows=rows).props("row-key=name square dense")
+        self._table = (
+            ui.table(columns=columns, rows=rows)
+            .props("row-key=name square dense wrap-cells")
+            .classes("max-w-full")
+        )
         self._table.classes("w-full text-sm text-slate-200")
 
     def update_rows(self, uploads):

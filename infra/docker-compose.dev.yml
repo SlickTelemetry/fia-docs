@@ -5,8 +5,11 @@ services:
       - ../apps/backend:/app/apps/backend
       - ../packages/common:/app/packages/common
       - ../apps/backend/server_docs:/app/apps/backend/server_docs
+      - ../.cache/huggingface:/root/.cache/huggingface
     environment:
       UVICORN_RELOAD: "1"
+      HF_HOME: /root/.cache/huggingface
+      HUGGINGFACE_HUB_CACHE: /root/.cache/huggingface
 
   worker:
     command: poetry run celery -A app.workers.celery_app.celery_app worker --loglevel=info --pool=solo
@@ -14,6 +17,10 @@ services:
       - ../apps/backend:/app/apps/backend
       - ../packages/common:/app/packages/common
       - ../apps/backend/server_docs:/app/apps/backend/server_docs
+      - ../.cache/huggingface:/root/.cache/huggingface
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      HUGGINGFACE_HUB_CACHE: /root/.cache/huggingface
 
   frontend:
     build:
