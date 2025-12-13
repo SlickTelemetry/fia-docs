@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from nicegui import context, ui
 
@@ -22,14 +22,20 @@ STATUS_LABELS = {
 }
 
 
-async def _refresh_documents(state: BatchSessionState, table: ui.table) -> None:
+async def _refresh_documents(state: BatchSessionState, table: ui.table, selected_document_ids: set[str]) -> None:
     if not state.batch_id:
         table.rows = []
+        selected_document_ids.clear()
+        table._props["selected"] = []
         table.update()
         return
     response = await backend_client.list_documents(state.batch_id)
     state.update_documents(response.documents)
     table.rows = [_row_from_document(doc) for doc in response.documents]
+    selected_document_ids.intersection_update({doc.document_id for doc in response.documents})
+    table._props["selected"] = [
+        row for row in table.rows if row["document_id"] in selected_document_ids
+    ]
     table.update()
 
 
@@ -48,35 +54,91 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
         {"name": "summary", "label": "Summary", "field": "summary"},
         {"name": "updated", "label": "Updated", "field": "updated_at"},
     ]
-    with ui.card().classes("w-full bg-slate-900/60 border border-slate-800 text-slate-100"):
+    with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100"):
         ui.label("Document Summaries").classes("text-lg font-semibold")
         table = ui.table(columns=columns, rows=[]).classes(
             "w-full text-slate-100 mt-4"
         )
-        table.props("wrap-cells grid row-key=document_id")
+        table.props('wrap-cells grid row-key=document_id selection="multiple"')
 
     document_lock = asyncio.Lock()
+    selected_document_ids: set[str] = set()
+
+    def _extract_document_ids(payload: Any) -> set[str]:
+        ids: set[str] = set()
+        items: list[Any] = []
+        if isinstance(payload, dict):
+            for key in ("rows", "added", "selection", "selected", "keys", "addedKeys"):
+                value = payload.get(key)
+                if isinstance(value, list):
+                    items.extend(value)
+            if isinstance(payload.get("rowKey"), (str, int)):
+                items.append(payload["rowKey"])
+        elif isinstance(payload, list):
+            items = payload
+        for item in items:
+            if isinstance(item, dict):
+                doc_id = item.get("document_id") or item.get("id") or item.get("key")
+            elif item is not None:
+                doc_id = str(item)
+            else:
+                doc_id = None
+            if doc_id:
+                ids.add(doc_id)
+        return ids
+
+    def handle_selection(event) -> None:
+        ids = _extract_document_ids(event.args)
+        selected_document_ids.clear()
+        selected_document_ids.update(ids)
+        table._props["selected"] = [
+            row for row in table.rows if row.get("document_id") in selected_document_ids
+        ]
+        table.update()
+
+    table.on("selection", handle_selection)
 
     async def sync_documents() -> None:
         if document_lock.locked():
             return
         async with document_lock:
-            await _refresh_documents(state, table)
+            await _refresh_documents(state, table, selected_document_ids)
 
     ui.timer(INTERVALS.documents, lambda: asyncio.create_task(sync_documents()))
 
     async def start_ready_documents(document_ids: Optional[List[str]] = None) -> None:
         if not state.batch_id:
             await ensure_batch()
-        ids = document_ids
-        if ids is None:
-            ids = [doc.document_id for doc in state.documents if doc.status == "ready_for_analysis"]
-        if not ids:
-            notify("No documents ready for analysis", color="orange")
+        target_ids = document_ids
+        used_selection = document_ids is None and bool(selected_document_ids)
+        if target_ids is None and selected_document_ids:
+            target_ids = list(selected_document_ids)
+        try:
+            response = await backend_client.start_analysis(state.batch_id, target_ids)
+        except Exception as exc:  # noqa: BLE001
+            notify(f"Failed to start analysis: {exc}", color="red")
             return
-        await backend_client.start_analysis(state.batch_id, ids)
-        notify(f"Queued analysis for {len(ids)} document(s)", color="green")
+        queued_count = len(response.queued)
+        skipped_count = len(response.skipped)
+        missing_count = len(response.missing)
+        if queued_count:
+            notify(f"Queued analysis for {queued_count} document(s)", color="green")
+        if skipped_count or missing_count:
+            reasons = {getattr(item, "reason", None) for item in response.skipped}
+            reason_text = "; ".join(sorted({r for r in reasons if r}))
+            details: list[str] = []
+            if skipped_count:
+                details.append(f"{skipped_count} skipped" + (f" ({reason_text})" if reason_text else ""))
+            if missing_count:
+                details.append(f"{missing_count} missing")
+            notify("Some documents were not started: " + ", ".join(details), color="orange")
+        if not queued_count and not skipped_count and not missing_count:
+            notify("No documents ready for analysis", color="orange")
         await sync_documents()
+        if used_selection:
+            selected_document_ids.clear()
+            table._props["selected"] = []
+            table.update()
 
     async def remove_summary(document: DocumentSummary) -> None:
         if not state.batch_id:

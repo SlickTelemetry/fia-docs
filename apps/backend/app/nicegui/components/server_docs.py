@@ -16,6 +16,19 @@ def render_server_documents(state: BatchSessionState, ensure_batch: Callable[[],
     status_label_holder: dict[str, ui.label] = {}
     tree_timer_holder: dict[str, ui.timer] = {}
 
+    ui.add_css(
+        """
+        .doc-tree .q-tree__label {
+            white-space: normal;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+        }
+        .doc-tree .q-tree__node-header {
+            align-items: flex-start;
+        }
+        """
+    )
+
     async def refresh_tree() -> None:
         try:
             data = await backend_client.list_server_documents()
@@ -69,7 +82,7 @@ def render_server_documents(state: BatchSessionState, ensure_batch: Callable[[],
         if label is not None:
             label.text = state.server_status_message or ""
 
-    with ui.card().classes("w-full bg-slate-900/60 border border-slate-800 text-slate-100 h-full"):
+    with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100 h-full"):
         with ui.row().classes("items-center justify-between w-full"):
             ui.label("Server Documents").classes("text-lg font-semibold")
             ui.button(icon="refresh", on_click=refresh_tree).props("flat round dense")
@@ -83,7 +96,7 @@ def render_server_documents(state: BatchSessionState, ensure_batch: Callable[[],
             )
         ui.separator().classes("my-3")
         tree = ui.tree([], tick_strategy="leaf").classes(
-            "w-full text-left text-sm bg-slate-950/60 rounded-lg p-2"
+            "doc-tree w-full max-w-full overflow-hidden text-left text-sm bg-slate-950/60 rounded-lg p-2"
         )
         tree.on_tick(handle_selection)
         tree_holder["tree"] = tree

@@ -37,14 +37,14 @@ def register_page():
                     "Upload documents, monitor progress, and curate schemas from a single console."
                 ).classes("text-sm text-slate-400")
             with ui.row().classes(
-                "w-full gap-4 px-6 pb-8 flex-wrap lg:flex-nowrap"
+                "w-full gap-4 px-6 pb-8 flex-wrap lg:flex-nowrap items-start min-h-0"
             ):
-                with ui.column().classes("w-full lg:w-72 gap-4"):
+                with ui.column().classes("w-full lg:w-72 min-w-0 gap-4"):
                     render_server_documents(state, ensure_batch_id)
-                with ui.column().classes("flex-1 w-full gap-4"):
+                with ui.column().classes("flex-1 w-full min-w-0 gap-4"):
                     render_upload_panel(state, ensure_batch_id)
                     render_documents_panel(state, ensure_batch_id)
                     render_progress_panel(state)
                     render_schema_panel(state, ensure_batch_id)
-                with ui.column().classes("w-full lg:w-80"):
+                with ui.column().classes("w-full lg:w-80 min-w-0"):
                     render_recent_activity(state)

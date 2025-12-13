@@ -11,7 +11,9 @@ RUN apt-get update && \
 
 ENV POETRY_VERSION=1.8.3 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    HF_HOME=/root/.cache/huggingface \
+    HUGGINGFACE_HUB_CACHE=/root/.cache/huggingface
 
 RUN pip install "poetry==$POETRY_VERSION"
 
@@ -23,6 +25,17 @@ RUN cd apps/backend && poetry install --no-root
 COPY apps/backend ./apps/backend
 
 WORKDIR /app/apps/backend
+
+# Pre-fetch the hi_res layout model used by unstructured (avoids runtime downloads).
+RUN python - <<'PY' \
+from huggingface_hub import hf_hub_download \
+hf_hub_download( \
+    repo_id="unstructuredio/yolo_x_layout", \
+    filename="yolox_l0.05.onnx", \
+    repo_type="model", \
+    local_dir="/root/.cache/huggingface", \
+) \
+PY
 
 EXPOSE 8000
 
