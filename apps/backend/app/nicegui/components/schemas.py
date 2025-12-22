@@ -60,8 +60,7 @@ def render_schema_panel(state: BatchSessionState, ensure_batch: Callable[[], Awa
                 ).classes("w-full bg-slate-950/60 text-xs")
         else:
             with container:
-                for variant in variants:
-                    _render_table_variant(state, variant, toggle_selection)
+                _render_schemas_table(state, variants, toggle_selection)
 
     async def submit_selection() -> None:
         if not state.batch_id:
@@ -211,75 +210,96 @@ def _render_card_variant(
                     ui.label(preview[:80]).classes("text-[11px] text-slate-400")
 
 
-def _render_table_variant(
+def _render_schemas_table(
     state: BatchSessionState,
-    variant: SchemaVariant,
+    variants: List[SchemaVariant],
     toggle_selection: Callable[[str, bool], None],
 ) -> None:
-    is_selected = variant.schema_id in state.selected_schema_ids
-    header_classes = (
-        "px-3 py-1 text-xs font-semibold rounded bg-emerald-500 text-slate-950"
-        if is_selected
-        else "px-3 py-1 text-xs font-semibold rounded border border-slate-600 text-slate-200"
-    )
-    with ui.card().classes(
-        f"border {'border-emerald-500' if is_selected else 'border-slate-800'} bg-slate-950/40"
-    ):
-        with ui.row().classes("items-center justify-between w-full"):
-            with ui.column().classes("gap-1"):
-                ui.label(variant.title or variant.schema_id).classes("text-base font-semibold")
-                meta_details = [
-                    f"{round(variant.confidence * 100)}% confidence",
-                    f"{len(variant.fields)} field{'s' if len(variant.fields) != 1 else ''}",
-                ]
-                ui.label(" · ".join(meta_details)).classes("text-xs text-slate-400")
-                if variant.document_label:
-                    ui.label(f"Document: {variant.document_label}").classes("text-[11px] text-slate-500")
-            ui.button(
-                "Selected" if is_selected else "Select",
-                on_click=lambda schema_id=variant.schema_id, target=not is_selected: toggle_selection(
-                    schema_id, target
-                ),
-            ).classes(header_classes).props("dense")
-        columns = [
-            {"name": "name", "label": "Field Name", "field": "name"},
-            {"name": "title", "label": "Title", "field": "title"},
-            {"name": "type", "label": "Type", "field": "type"},
-            {"name": "category", "label": "Category", "field": "category"},
-            {"name": "description", "label": "Description", "field": "description"},
-            {"name": "required", "label": "Required", "field": "required"},
-            {"name": "nullable", "label": "Nullable", "field": "nullable"},
-            {"name": "format", "label": "Format", "field": "format"},
-            {"name": "unit", "label": "Unit", "field": "unit"},
-            {"name": "source", "label": "Source", "field": "source"},
-            {"name": "enum_values", "label": "Enum Values", "field": "enum_values"},
-            {"name": "regex", "label": "Regex", "field": "regex"},
-            {"name": "sample", "label": "Sample Value", "field": "sample"},
-        ]
-        rows: List[dict[str, str]] = []
-        for index, field in enumerate(variant.fields):
-            field_name = _get_field_value(field, "name") or f"field_{index + 1}"
-            field_type = _get_field_value(field, "type")
-            rows.append(
-                {
-                    "id": f"{variant.schema_id}-{field_name}-{index}",
+    """Render schema proposals with their fields in tables."""
+    field_columns = [
+        {"name": "name", "label": "Field", "field": "name", "align": "left", "style": "width: 18%"},
+        {"name": "type", "label": "Type", "field": "type", "align": "left", "style": "width: 12%"},
+        {"name": "description", "label": "Description", "field": "description", "align": "left", "style": "width: 40%"},
+        {"name": "required", "label": "Req", "field": "required", "align": "center", "style": "width: 8%"},
+        {"name": "sample", "label": "Sample", "field": "sample", "align": "left", "style": "width: 22%"},
+    ]
+
+    ui.add_head_html("""
+    <style>
+        .schema-fields-table {
+            width: 100% !important;
+        }
+        .schema-fields-table .q-table__container {
+            width: 100% !important;
+        }
+        .schema-fields-table table {
+            width: 100% !important;
+            table-layout: fixed;
+        }
+        .schema-fields-table thead tr th {
+            background: rgb(30 41 59);
+            color: rgb(226 232 240);
+            font-weight: 600;
+            font-size: 0.7rem;
+            padding: 6px 8px;
+        }
+        .schema-fields-table tbody tr td {
+            font-size: 0.75rem;
+            color: rgb(203 213 225);
+            padding: 4px 8px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .schema-fields-table tbody tr:hover td {
+            background: rgb(51 65 85 / 0.3);
+        }
+    </style>
+    """)
+
+    for variant in variants:
+        is_selected = variant.schema_id in state.selected_schema_ids
+        border_class = "border-emerald-500" if is_selected else "border-slate-700"
+
+        with ui.element("div").classes(f"mb-4 rounded border {border_class} bg-slate-950/40 w-full"):
+            # Schema header
+            with ui.element("div").classes(
+                "flex items-center justify-between px-3 py-2 border-b border-slate-700 bg-slate-900/60"
+            ):
+                with ui.row().classes("items-center gap-3"):
+                    ui.checkbox(
+                        value=is_selected,
+                        on_change=lambda e, sid=variant.schema_id: toggle_selection(sid, e.value),
+                    ).props("dense")
+                    with ui.column().classes("gap-0"):
+                        ui.label(variant.title or variant.schema_id).classes(
+                            "text-sm font-semibold text-slate-100"
+                        )
+                        meta = f"{round(variant.confidence * 100)}% confidence · {len(variant.fields)} fields"
+                        if variant.document_label:
+                            meta += f" · {variant.document_label}"
+                        ui.label(meta).classes("text-[11px] text-slate-400")
+
+            # Fields table
+            rows: List[dict] = []
+            for idx, field in enumerate(variant.fields):
+                field_name = _get_field_value(field, "name") or f"field_{idx + 1}"
+                field_type = _get_field_value(field, "type") or "—"
+                rows.append({
+                    "id": f"{variant.schema_id}-{idx}",
                     "name": field_name,
-                    "title": _get_field_value(field, "title") or field_name,
-                    "type": field_type.upper() if isinstance(field_type, str) else "—",
-                    "category": _get_field_value(field, "category") or "—",
-                    "description": _get_field_value(field, "description") or "—",
-                    "required": _format_yes_no(_get_field_value(field, "required")),
-                    "nullable": _format_yes_no(_get_field_value(field, "nullable")),
-                    "format": _get_field_value(field, "format") or "—",
-                    "unit": _get_field_value(field, "unit") or "—",
-                    "source": _get_field_value(field, "source_section") or "—",
-                    "enum_values": _format_enum_values(_get_field_value(field, "enum_values")),
-                    "regex": _get_field_value(field, "regex") or "—",
-                    "sample": _format_sample_value(_get_field_value(field, "sample_value")),
-                }
-            )
-        table = ui.table(columns=columns, rows=rows).classes("w-full text-xs text-slate-200 mt-3")
-        table.props(
-            "wrap-cells dense flat square grid row-key=id hide-bottom "
-            "no-data-label='No fields proposed yet.'"
-        )
+                    "type": field_type.upper() if isinstance(field_type, str) else str(field_type),
+                    "description": (_get_field_value(field, "description") or "—")[:60],
+                    "required": "✓" if _get_field_value(field, "required") else "—",
+                    "sample": _format_sample_value(_get_field_value(field, "sample_value"))[:40],
+                })
+
+            with ui.element("div").classes("w-full overflow-x-auto"):
+                table = ui.table(
+                    columns=field_columns,
+                    rows=rows,
+                    row_key="id",
+                ).classes("w-full schema-fields-table").style("width: 100%; min-width: 100%;")
+                table.props(
+                    "flat dense bordered separator=cell hide-bottom "
+                    "no-data-label='No fields'"
+                )

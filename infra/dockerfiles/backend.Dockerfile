@@ -37,6 +37,9 @@ hf_hub_download(
 )
 PY
 
+# Download NLTK data required by unstructured
+RUN poetry run python -c "import nltk; nltk.download('punkt_tab'); nltk.download('averaged_perceptron_tagger_eng')"
+
 EXPOSE 8000
 
 CMD ["poetry", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

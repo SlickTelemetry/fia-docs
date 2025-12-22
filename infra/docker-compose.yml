@@ -42,6 +42,7 @@ services:
       HUGGINGFACE_HUB_CACHE: /root/.cache/huggingface
     volumes:
       - ../apps/backend/server_docs:/app/apps/backend/server_docs
+      - backend_storage:/app/apps/backend/storage
       - huggingface_cache:/root/.cache/huggingface
     depends_on:
       - postgres
@@ -66,6 +67,7 @@ services:
       HUGGINGFACE_HUB_CACHE: /root/.cache/huggingface
     volumes:
       - ../apps/backend/server_docs:/app/apps/backend/server_docs
+      - backend_storage:/app/apps/backend/storage
       - huggingface_cache:/root/.cache/huggingface
     depends_on:
       - backend
@@ -87,3 +89,4 @@ volumes:
   postgres_data:
   minio_data:
   huggingface_cache:
+  backend_storage:

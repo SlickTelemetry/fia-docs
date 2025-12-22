@@ -52,7 +52,6 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
         {"name": "filename", "label": "Filename", "field": "filename"},
         {"name": "status", "label": "Status", "field": "status_label"},
         {"name": "summary", "label": "Summary", "field": "summary"},
-        {"name": "updated", "label": "Updated", "field": "updated_at"},
     ]
     with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100"):
         ui.label("Document Summaries").classes("text-lg font-semibold")
@@ -260,7 +259,6 @@ def _row_from_document(document: DocumentSummary) -> Dict[str, str]:
         "status": document.status,
         "status_label": STATUS_LABELS.get(document.status, document.status),
         "summary": (document.summary or "").strip()[:140],
-        "updated_at": document.updated_at,
     }
 
 
