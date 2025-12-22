@@ -10,7 +10,6 @@ from .progress import render_progress_panel
 from .recent_activity import render_recent_activity
 from .schemas import render_schema_panel
 from .server_docs import render_server_documents
-from .uploads import render_upload_panel
 
 
 def register_page():
@@ -34,7 +33,7 @@ def register_page():
             with ui.column().classes("px-6 py-6 border-b border-slate-800"):
                 ui.label("AI Document Intelligence").classes("text-2xl font-semibold")
                 ui.label(
-                    "Upload documents, monitor progress, and curate schemas from a single console."
+                    "Monitor progress and curate schemas from a single console."
                 ).classes("text-sm text-slate-400")
             with ui.row().classes(
                 "w-full gap-4 px-6 pb-8 flex-wrap lg:flex-nowrap items-start min-h-0"
@@ -42,7 +41,6 @@ def register_page():
                 with ui.column().classes("w-full lg:w-72 min-w-0 gap-4"):
                     render_server_documents(state, ensure_batch_id)
                 with ui.column().classes("flex-1 w-full min-w-0 gap-4"):
-                    render_upload_panel(state, ensure_batch_id)
                     render_documents_panel(state, ensure_batch_id)
                     render_progress_panel(state)
                     render_schema_panel(state, ensure_batch_id)

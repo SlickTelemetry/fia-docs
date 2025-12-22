@@ -51,45 +51,10 @@ def render_progress_panel(state: BatchSessionState):
         with ui.element("div").classes("grid grid-cols-1 lg:grid-cols-2 gap-3 mt-4 w-full"):
             for card in stage_cards:
                 card.render()
-        ui.separator().classes("my-4")
-        ui.label("Live Event Stream").classes("text-base font-semibold")
-        event_container = ui.column().classes(
-            "max-h-64 overflow-y-auto divide-y divide-slate-800 border border-slate-800 rounded-lg bg-slate-950/40"
-        )
-
-        def refresh_events() -> None:
-            event_container.clear()
-            events = list(state.progress_events)
-            if not events:
-                with event_container:
-                    ui.label("Waiting for updates from the pipeline...").classes(
-                        "text-sm text-slate-500 px-4 py-3"
-                    )
-                return
-            for event in reversed(events):
-                status = getattr(event, "status", event.get("status", "pending"))
-                stage = getattr(event, "stage", event.get("stage", "stage"))
-                message = getattr(event, "message", event.get("message", "Stage update"))
-                timestamp = getattr(event, "timestamp", event.get("timestamp"))
-                progress = getattr(event, "progress", event.get("progress"))
-                percent_progress = to_percent(progress)
-                with event_container:
-                    with ui.row().classes("w-full items-start justify-between px-4 py-2 text-xs gap-3"):
-                        with ui.column().classes("min-w-0"):
-                            ui.label(stage.replace("_", " ").title()).classes("text-slate-200 font-semibold")
-                            ui.label(message).classes("text-slate-400 truncate")
-                        detail = f"{status or 'pending'}"
-                        if isinstance(percent_progress, (int, float)):
-                            detail += f" · {round(percent_progress)}%"
-                        ui.label(detail).classes(
-                            STATUS_COLORS.get(status or "pending", "text-slate-500")
-                        )
-                        ui.label(timestamp or "—").classes("text-[11px] text-slate-500")
 
         def refresh_stage_cards() -> None:
             for card in stage_cards:
                 card.update(state.stage_snapshots.get(card.stage))
-            refresh_events()
 
         ui.timer(1.5, refresh_stage_cards)
 

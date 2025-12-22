@@ -13,4 +13,3 @@ class NiceGUIIntervals:
 
 INTERVALS = NiceGUIIntervals()
 PROGRESS_EVENT_LIMIT = 40
-MAX_UPLOAD_HISTORY = 50

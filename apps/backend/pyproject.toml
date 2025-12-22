@@ -18,6 +18,7 @@ pydantic-settings = "^2.1.0"
 langchain = "^0.1.6"
 langgraph = "^0.0.46"
 unstructured = {version = "^0.12.5", extras = ["docx", "pdf"]}
+pdfminer-six = "20231228"
 celery = "^5.3.6"
 redis = "^5.0.1"
 structlog = "^24.1.0"

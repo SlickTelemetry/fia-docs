@@ -20,16 +20,6 @@ from ..models.schemas import (
 from .config import PROGRESS_EVENT_LIMIT
 
 
-UploadStatus = str
-
-
-@dataclass
-class UploadItem:
-    name: str
-    status: UploadStatus
-    error: Optional[str] = None
-
-
 @dataclass
 class StageSnapshot:
     status: Optional[str] = None
@@ -43,7 +33,6 @@ class StageSnapshot:
 @dataclass
 class BatchSessionState:
     batch_id: Optional[str] = None
-    uploads: List[UploadItem] = field(default_factory=list)
     documents: List[DocumentSummary] = field(default_factory=list)
     analysis_result: Optional[DocumentAnalysisResponse] = None
     workflow_cache: Dict[str, DocumentWorkflowStateResponse] = field(default_factory=dict)
@@ -69,33 +58,9 @@ class BatchSessionState:
                 return self.batch_id
             response = await create_batch_callback()
             self.batch_id = response.batch_id
-            self.uploads.clear()
             self.progress_events.clear()
             self.stage_snapshots.clear()
             return self.batch_id
-
-    def record_upload_start(self, filename: str) -> None:
-        self.uploads.append(UploadItem(name=filename, status="uploading"))
-
-    def record_upload_success(self, filename: str) -> None:
-        for item in self.uploads:
-            if item.name == filename:
-                item.status = "uploaded"
-                item.error = None
-                break
-
-    def record_upload_error(self, filename: str, message: str) -> None:
-        for item in self.uploads:
-            if item.name == filename:
-                item.status = "error"
-                item.error = message
-                break
-
-    def trim_upload_history(self, limit: int) -> None:
-        if len(self.uploads) <= limit:
-            return
-        excess = len(self.uploads) - limit
-        del self.uploads[:excess]
 
     def update_documents(self, documents: List[DocumentSummary]) -> None:
         self.documents = documents
