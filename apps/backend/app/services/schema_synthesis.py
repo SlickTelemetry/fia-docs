@@ -78,6 +78,15 @@ PATTERN_HINT_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "ein": {"format": "us_ein", "regex": r"^\d{2}-\d{7}$"},
 }
 
+# Field names containing these keywords should remain string type even if the value looks numeric.
+# This prevents treating identifiers like "suite_number: 123" as integers.
+IDENTIFIER_KEYWORDS = frozenset({
+    "id", "code", "number", "num", "no", "zip", "phone", "fax",
+    "sku", "ref", "serial", "license", "plate", "badge", "pin",
+    "postal", "extension", "ext", "room", "suite", "unit", "apt",
+    "driver",  # FIA-specific: driver numbers are identifiers
+})
+
 
 def _normalize_month_name(value: str | None) -> int | None:
     if not value:
@@ -462,7 +471,7 @@ class SchemaSynthesisService:
             slug = self._slugify(key)
             if not slug or slug in seen_slugs:
                 continue
-            metadata = self._infer_value_metadata(value)
+            metadata = self._infer_value_metadata(value, field_name=slug)
             field = {
                 "name": slug,
                 "title": key,
@@ -600,7 +609,7 @@ class SchemaSynthesisService:
                 if not slug:
                     continue
                 sample_value = value if not isinstance(value, dict) else str(value)
-                field_metadata = self._infer_value_metadata(sample_value)
+                field_metadata = self._infer_value_metadata(sample_value, field_name=slug)
                 field = {
                     "name": slug,
                     "type": field_metadata.get("type", "string"),
@@ -674,7 +683,10 @@ class SchemaSynthesisService:
         content: Optional[str] = None,
     ) -> None:
         hints = hints or []
-        metadata = self._infer_value_metadata(field.get("sample_value"))
+        metadata = self._infer_value_metadata(
+            field.get("sample_value"),
+            field_name=field.get("name"),
+        )
         if metadata:
             if "type" in metadata and field.get("type") == "string":
                 field["type"] = metadata["type"]
@@ -730,7 +742,41 @@ class SchemaSynthesisService:
                 field["type"] = "number"
                 field["nullable"] = False
 
-    def _infer_value_metadata(self, value: Any) -> Dict[str, Any]:
+    def _apply_identifier_override(
+        self,
+        metadata: Dict[str, Any],
+        field_name: str | None,
+        original_value: Any,
+    ) -> None:
+        """Force numeric fields to string if the field name suggests an identifier.
+
+        Fields like 'driver_number', 'room_no', 'zip_code' should remain strings
+        even when their values are numeric, because you don't do math on identifiers.
+        """
+        if not field_name:
+            return
+        if metadata.get("type") not in ("integer", "number"):
+            return
+
+        name_lower = field_name.lower()
+        # Check if any identifier keyword appears in the field name
+        # Use word boundary logic: "driver_number" matches, "enumerate" doesn't match "num"
+        name_parts = set(name_lower.replace("-", "_").split("_"))
+        if name_parts & IDENTIFIER_KEYWORDS:
+            metadata["type"] = "string"
+            metadata["sample_value"] = str(original_value)
+            logger.debug(
+                "Semantic override: numeric to string for identifier field",
+                field=field_name,
+                original_type=metadata.get("type"),
+            )
+
+    def _infer_value_metadata(
+        self,
+        value: Any,
+        *,
+        field_name: str | None = None,
+    ) -> Dict[str, Any]:
         metadata: Dict[str, Any] = {}
         if value is None:
             return metadata
@@ -741,6 +787,8 @@ class SchemaSynthesisService:
         if isinstance(value, (int, float)):
             metadata["type"] = "integer" if isinstance(value, int) else "number"
             metadata["sample_value"] = value
+            # Apply semantic override for identifier fields
+            self._apply_identifier_override(metadata, field_name, value)
             return metadata
         if isinstance(value, list):
             metadata["type"] = "array"
@@ -765,10 +813,14 @@ class SchemaSynthesisService:
         if INTEGER_RE.match(stripped):
             metadata["type"] = "integer"
             metadata["sample_value"] = int(stripped)
+            # Apply semantic override for identifier fields
+            self._apply_identifier_override(metadata, field_name, stripped)
             return metadata
         if NUMBER_RE.match(stripped):
             metadata["type"] = "number"
             metadata["sample_value"] = float(stripped)
+            # Apply semantic override for identifier fields
+            self._apply_identifier_override(metadata, field_name, stripped)
             return metadata
         if DATE_RE.fullmatch(stripped):
             metadata["type"] = "date"
@@ -887,9 +939,19 @@ class SchemaSynthesisService:
                 if isinstance(value, bool):
                     normalized[key] = value
 
-        for key in ["format", "unit", "source_section", "regex"]:
+        for key in ["format", "unit", "source_section"]:
             if key in raw and raw[key] is not None:
                 normalized[key] = raw[key]
+
+        # Validate regex against sample_value before including it
+        if "regex" in raw and raw["regex"] is not None:
+            validated_regex = self._validate_regex(
+                raw["regex"],
+                normalized.get("sample_value"),
+                field_name=slug,
+            )
+            if validated_regex:
+                normalized["regex"] = validated_regex
 
         if "enum_values" in raw:
             enum_values = raw["enum_values"]
@@ -913,6 +975,56 @@ class SchemaSynthesisService:
                 normalized["properties"] = nested_props
 
         return normalized
+
+    def _validate_regex(
+        self,
+        pattern: str,
+        sample_value: Any,
+        *,
+        field_name: str | None = None,
+    ) -> str | None:
+        """Validate a regex pattern against a sample value.
+
+        Returns the pattern if valid, None if invalid or doesn't match.
+        This prevents runtime extraction failures by catching bad patterns early.
+        """
+        if not pattern or not isinstance(pattern, str):
+            return None
+
+        # Try to compile the regex
+        try:
+            compiled = re.compile(pattern)
+        except re.error as exc:
+            logger.warning(
+                "Invalid regex pattern discarded",
+                field=field_name,
+                pattern=pattern,
+                error=str(exc),
+            )
+            return None
+
+        # If no sample value, we can't validate - keep the regex but log
+        if sample_value is None:
+            logger.debug(
+                "Regex kept without validation (no sample value)",
+                field=field_name,
+                pattern=pattern,
+            )
+            return pattern
+
+        # Test against sample value
+        sample_str = str(sample_value)
+        if compiled.search(sample_str):
+            return pattern
+
+        # Regex doesn't match the sample it was derived from
+        logger.warning(
+            "Regex discarded - does not match sample value",
+            field=field_name,
+            pattern=pattern,
+            sample_value=sample_str[:100],  # Truncate for logging
+        )
+        return None
 
     def _slugify(self, heading: str) -> str:
         slug = re.sub(r"[^a-zA-Z0-9]+", "_", heading.strip().lower())
