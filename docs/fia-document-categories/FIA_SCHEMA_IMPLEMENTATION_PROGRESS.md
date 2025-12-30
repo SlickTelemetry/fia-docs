@@ -1,0 +1,207 @@
+# FIA Schema-Aware Extraction Implementation Progress
+
+This document tracks the implementation progress of the Schema-Aware extraction feature.
+
+---
+
+## Status Overview
+
+| Phase | Status | Progress |
+|-------|--------|----------|
+| Phase 1: Schema Registry | **Completed** | 100% |
+| Phase 2: Document Classification | Not Started | 0% |
+| Phase 3: Schema-Guided Extraction | Not Started | 0% |
+| Phase 4: Storage & Integration | Not Started | 0% |
+| Phase 5: UI Enhancements | Not Started | 0% |
+
+---
+
+## Phase 1: Schema Registry
+
+**Goal:** Load and manage FIA schemas as structured data the extraction system can use.
+
+### Tasks
+
+| Task | Status | File(s) | Notes |
+|------|--------|---------|-------|
+| Create FIA schema Pydantic models | **Done** | `app/models/fia_schemas.py` | Core data models with enums, field types, validation |
+| Define base schemas | **Done** | `app/services/fia_schemas/base.py` | DocumentHeader, Signature, WeatherConditions, RegulationReference |
+| Define classification schemas | **Done** | `app/services/fia_schemas/classification.py` | Practice, Qualifying, Race, Sprint, Grid, Entry, Championship |
+| Define decision schemas | **Done** | `app/services/fia_schemas/decisions.py` | Infringement, Summons, NFA, PitLaneSpeeding, DeletedLapTimes |
+| Define technical schemas | **Done** | `app/services/fia_schemas/technical.py` | PU, RNC, Scrutineering (8 schemas + nested) |
+| Define procedural schemas | **Done** | `app/services/fia_schemas/procedural.py` | ParcFerme, RaceDirector, Pre/Post Procedures, Curfew, Circuit |
+| Create document type mapping | **Done** | `app/services/fia_schemas/document_types.py` | 28 document types with filename patterns & content indicators |
+| Create FIASchemaRegistry | **Done** | `app/services/fia_schemas/registry.py` | Classification, schema lookup, prompt generation, validation |
+
+### Files Created
+
+| File | Lines | Description |
+|------|-------|-------------|
+| `app/models/fia_schemas.py` | ~280 | Pydantic models: FIADocumentType enum, SchemaField, FIASchema, validation |
+| `app/services/fia_schemas/__init__.py` | ~30 | Package init with `get_registry()` singleton |
+| `app/services/fia_schemas/base.py` | ~180 | Base schemas: DocumentHeader, Signature, Weather, Regulation |
+| `app/services/fia_schemas/classification.py` | ~520 | Classification schemas: Practice, Qualifying, Race, Sprint, Grid, Entry, Points |
+| `app/services/fia_schemas/decisions.py` | ~350 | Decision schemas: Infringement, Summons, NFA, PitLaneSpeeding, DeletedLapTimes |
+| `app/services/fia_schemas/technical.py` | ~530 | Technical schemas: PU, RNC, Scrutineering (all variants) |
+| `app/services/fia_schemas/procedural.py` | ~480 | Procedural schemas: ParcFerme, RaceDirector, Procedures, Curfew, Circuit |
+| `app/services/fia_schemas/document_types.py` | ~320 | Document type mappings with filename patterns and content indicators |
+| `app/services/fia_schemas/registry.py` | ~300 | FIASchemaRegistry service with classification and validation |
+
+**Total: ~2,990 lines of schema definitions**
+
+---
+
+## Change Log
+
+### 2024-12-29 - Phase 1 Completed
+
+**Summary:** Complete implementation of FIA Schema Registry with 30+ schema definitions.
+
+**Key Components:**
+
+1. **Pydantic Models** (`app/models/fia_schemas.py`)
+   - `FIADocumentType` enum with 28 document types
+   - `FieldType` enum for schema field types
+   - `SchemaField` model with extraction hints
+   - `FIASchema` model with prompt generation
+   - `DocumentClassificationResult` for classification output
+
+2. **Schema Definitions** (`app/services/fia_schemas/`)
+   - Base schemas: DocumentHeader, Signature
+   - Classification: Practice, Qualifying, Race, Sprint, Grid, Entry, Championship
+   - Decisions: Infringement, Summons, NFA, PitLaneSpeeding, DeletedLapTimes
+   - Technical: PU Elements, RNCs, Scrutineering (8 schema types)
+   - Procedural: ParcFerme, RaceDirector, Procedures, Curfew, Circuit
+
+3. **FIASchemaRegistry Service** (`app/services/fia_schemas/registry.py`)
+   - `classify_document(filename, content)` - Multi-stage classification
+   - `get_schemas_for_document(doc_type)` - Schema lookup
+   - `to_extraction_prompt(schemas)` - LLM prompt generation
+   - `validate_extraction(data, schemas)` - Output validation
+
+**Usage Example:**
+```python
+from app.services.fia_schemas import get_registry
+
+registry = get_registry()
+
+# Classify a document
+result = registry.classify_document("Summons - Car 18.pdf")
+# result.document_type = FIADocumentType.SUMMONS
+# result.confidence = 0.95
+
+# Get schemas for extraction
+schemas = registry.get_schemas_for_document(result.document_type)
+# [DocumentHeader, Summons, Signature]
+
+# Generate extraction prompt
+prompt = registry.to_extraction_prompt(schemas)
+```
+
+**Next Steps (Phase 2):**
+- Integrate classification into extraction agent
+- Add LLM fallback classification
+- Create classification tests
+
+---
+
+## Schema Inventory
+
+Based on `FIA_DOCUMENT_EXTRACTION_SCHEMAS.md`:
+
+### Base Schemas (4)
+| Schema | Status | Description |
+|--------|--------|-------------|
+| DocumentHeader | **Done** | Common header in all FIA documents |
+| Signature | **Done** | Official signature block |
+| WeatherConditions | **Done** | Track/weather conditions (nested) |
+| RegulationReference | **Done** | Regulation citations (nested) |
+
+### Classification Schemas (7 main + 12 nested)
+| Schema | Status | Description |
+|--------|--------|-------------|
+| PracticeClassification | **Done** | P1, P2, P3 session results |
+| QualifyingClassification | **Done** | Q1, Q2, Q3 session results |
+| RaceClassification | **Done** | Race results with gaps, laps |
+| SprintClassification | **Done** | Sprint race results |
+| StartingGrid | **Done** | Grid positions with penalties |
+| EntryList | **Done** | Driver/team entries |
+| ChampionshipPoints | **Done** | Drivers & Constructors standings |
+
+### Decision Schemas (5 main + 2 nested)
+| Schema | Status | Description |
+|--------|--------|-------------|
+| InfringementDecision | **Done** | Penalty decisions |
+| NoFurtherActionDecision | **Done** | NFA decisions |
+| PitLaneSpeedingDecision | **Done** | Pit lane speeding fines |
+| Summons | **Done** | Summons to stewards |
+| DeletedLapTimes | **Done** | Track limits violations |
+
+### Technical Schemas (8 main + 8 nested)
+| Schema | Status | Description |
+|--------|--------|-------------|
+| NewPUElements | **Done** | New power unit components |
+| PUElementsUsed | **Done** | PU usage per driver |
+| NewRNCs | **Done** | New restricted components |
+| RNCsUsed | **Done** | RNC usage per driver |
+| GearboxAllocationException | **Done** | Gearbox exceptions |
+| ScrutineeringReport | **Done** | Pre/Post session checks |
+| SelfScrutineeringDeclaration | **Done** | Team declarations |
+| RaceScrutineeringReport | **Done** | Race technical checks |
+
+### Procedural Schemas (7 main + 6 nested)
+| Schema | Status | Description |
+|--------|--------|-------------|
+| ParcFermeChanges | **Done** | Parc fermé modifications |
+| RaceDirectorEventNotes | **Done** | Event-specific notes |
+| RaceDirectorNote | **Done** | Director updates |
+| PreRaceProcedure | **Done** | Pre-race schedule |
+| PostRaceProcedure | **Done** | Post-race activities |
+| PostQualifyingProcedure | **Done** | Post-qualifying activities |
+| CurfewReport | **Done** | Curfew exceptions |
+| CircuitInformation | **Done** | Track details |
+
+**Total: 31 main schemas + 28 nested schemas = 59 schema definitions**
+
+---
+
+## Architecture Notes
+
+### Directory Structure (Implemented)
+```
+apps/backend/app/
+├── models/
+│   └── fia_schemas.py          # Pydantic models for FIA schemas
+└── services/
+    └── fia_schemas/
+        ├── __init__.py         # Package exports, get_registry()
+        ├── base.py             # DocumentHeader, Signature, Weather, Regulation
+        ├── classification.py   # Practice, Qualifying, Race, Sprint, Grid, Entry, Points
+        ├── decisions.py        # Infringement, Summons, NFA, PitLaneSpeeding, DeletedLapTimes
+        ├── technical.py        # PU, RNC, Scrutineering
+        ├── procedural.py       # ParcFerme, RaceDirector, Procedures, Curfew, Circuit
+        ├── document_types.py   # Document type enum & filename pattern mappings
+        └── registry.py         # FIASchemaRegistry service
+```
+
+### Design Decisions
+
+1. **Pydantic over dataclasses**: Using Pydantic for validation and JSON serialization
+2. **Compositional schemas**: Every document uses `[Header + Content + Signatures]`
+3. **Singleton registry**: Single instance via `get_registry()` for efficiency
+4. **Extraction hints**: Each field has hints for column matching
+5. **Multi-stage classification**: Filename patterns → Content indicators → LLM fallback
+6. **Prompt generation**: Schemas can convert to LLM extraction prompts
+
+### Key Features
+
+- **59 total schema definitions** covering all FIA document types
+- **28 document type mappings** with regex filename patterns
+- **Content-based fallback** classification using key indicators
+- **Field validation** with type checking and enum constraints
+- **Coverage metrics** for extraction quality assessment
+
+---
+
+*Last updated: 2024-12-29*
+*Phase 1 completed: Schema Registry fully implemented*
