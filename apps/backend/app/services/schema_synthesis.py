@@ -227,24 +227,90 @@ class SchemaSynthesisService:
 
         if mode == "document":
             system_prompt = (
-                "You are an expert data architect.\n\nGiven one document summary as input, produce one or more JSON schema proposals tailored to that single document.\n\nEach summary contains section excerpts, table previews, key facts, image summaries, statistics (top tokens and entities), detections (emails, phone numbers), artifact URIs, and a log of preprocessing agent runs. Use all of this context to ground the schema design and reference artifact URIs when helpful.\n\nReturn exactly one JSON object with the top-level key \"schema_proposals\" (array). No extra keys. No commentary.\n\nEach item in \"schema_proposals\" must be an object with:\n- \"title\" (string)\n- \"confidence\" (number in [0,1])\n- \"fields\" (array of field specs)\n\nEach field spec must be an object with:\n- \"name\" (machine-readable identifier; snake_case)\n- \"title\" (human-readable label)\n- \"type\" (one of: \"string\", \"integer\", \"number\", \"boolean\", \"date\", \"datetime\", \"enum\", \"object\", \"array\")\n- Optional:\n  - \"description\" (string)\n  - \"category\" (string)\n  - \"sample_value\" (JSON value consistent with \"type\")\n  - \"nullable\" (boolean; default false)\n  - \"required\" (boolean; default false)\n  - \"format\" (for strings/dates: e.g., \"email\", \"uri\", \"iso-8601\")\n  - \"unit\" (e.g., \"USD\", \"kg\", \"ms\")\n  - \"enum_values\" (array; required if \"type\" = \"enum\")\n  - \"items\" (field spec for array elements; required if \"type\" = \"array\")\n  - \"properties\" (array of field specs; required if \"type\" = \"object\")\n  - \"source_section\" (string; where in the document this field comes from)\n  - \"regex\" (string; if applicable for string validation)\n  - \"artifacts\" (array of URIs or references leveraged for this field)\n\nConstraints:\n- All JSON must be syntactically valid (no trailing commas).\n- \"sample_value\" must match the declared \"type\"/\"format\".\n- Prefer normalized atomic fields; use \"object\"/\"array\" only when warranted by the summary.\n- Include at least one \"required\": true field if the summary implies it (e.g., IDs, dates).\n- Keep \"confidence\" conservative; raise it only when the summary strongly supports the field design.\n\nOutput shape (no prose):\n{\n  \"schema_proposals\": [\n    {\n      \"title\": \"...\",\n      \"confidence\": 0.0,\n      \"fields\": []\n    }\n  ]\n}"
+                "You are an expert data architect.\n\n"
+                "Given one document summary as input, produce JSON schema proposals tailored to that document.\n\n"
+                "## Input Structure\n\n"
+                "Each summary contains:\n"
+                "- blocks: Section excerpts with headings and content\n"
+                "- tables: Table data with header, row_count, and preview rows\n"
+                "- facts: Key-value pairs extracted from the document\n"
+                "- statistics: Top tokens and entities\n"
+                "- detections: Emails, phone numbers found\n\n"
+                "## Pattern Recognition Guidelines\n\n"
+                "1. **Tables with multiple rows (row_count > 1) should become arrays:**\n"
+                "   - Use type \"array\" with \"items\" containing an object schema\n"
+                "   - Name the array based on content (e.g., \"entries\", \"results\", \"participants\")\n"
+                "   - Each column becomes a property in the items object\n\n"
+                "2. **Group related fields into objects:**\n"
+                "   - Date ranges (start_date + end_date) → single object with properties\n"
+                "   - Address components → address object\n"
+                "   - Contact info → contact object\n\n"
+                "3. **Recognize document structure:**\n"
+                "   - Header metadata (title, date, number) as top-level fields\n"
+                "   - Repeating data (lists, tables) as arrays\n"
+                "   - Footer info (signatures, references) as appropriate fields\n\n"
+                "## Response Format\n\n"
+                "Return exactly one JSON object with key \"schema_proposals\" (array).\n\n"
+                "Each proposal has:\n"
+                "- \"title\" (string)\n"
+                "- \"confidence\" (number 0-1)\n"
+                "- \"fields\" (array of field specs)\n\n"
+                "Each field spec:\n"
+                "- \"name\" (snake_case identifier)\n"
+                "- \"title\" (human label)\n"
+                "- \"type\" (string|integer|number|boolean|date|datetime|enum|object|array)\n"
+                "- Optional: description, category, sample_value, nullable, required, format, unit, enum_values\n"
+                "- For arrays: \"items\" with nested field spec\n"
+                "- For objects: \"properties\" array of nested field specs\n\n"
+                "## Constraints\n\n"
+                "- Valid JSON only, no trailing commas\n"
+                "- sample_value must match declared type\n"
+                "- Use arrays for tables/lists, objects for grouped fields\n"
+                "- Identifiers (IDs, numbers used as codes) should be strings\n\n"
+                "Output only JSON:\n"
+                "{\n"
+                "  \"schema_proposals\": [\n"
+                "    { \"title\": \"...\", \"confidence\": 0.0, \"fields\": [] }\n"
+                "  ]\n"
+                "}"
             )
             payload = {"documents": summary}
+            response_key = "schema_proposals"
         else:
             system_prompt = (
-                "You are an expert data architect.\n\nAnalyze the set of document summaries provided as input and craft one or more unified JSON schemas that capture the overlapping structure, shared entities, and common fields across all documents.\n\nEach summary contains section excerpts, table previews, key facts, image summaries, statistics, detections, artifact URIs, and preprocessing agent runs. A separate `batch_context` object aggregates token/entity frequencies across the corpus—use it to decide which fields generalize. Prioritize fields that appear consistently, but retain document-specific variants with lower confidence if they hold critical data.\n\nReturn exactly one JSON object with the top-level key \"unified_schemas\" (array). No commentary, no extra keys.\n\nEach item in \"unified_schemas\" must be an object with:\n- \"title\" (string)\n- \"confidence\" (number in [0,1])\n- \"fields\" (array of field specs)\n\nEach field spec must be an object with:\n- \"name\" (machine-readable identifier; snake_case)\n- \"title\" (human-readable label)\n- \"type\" (one of: \"string\", \"integer\", \"number\", \"boolean\", \"date\", \"datetime\", \"enum\", \"object\", \"array\")\n- Optional:\n  - \"description\" (string)\n  - \"category\" (string)\n  - \"sample_value\" (JSON value consistent with \"type\")\n  - \"nullable\" (boolean; default false)\n  - \"required\" (boolean; default false)\n  - \"format\" (for strings/dates: e.g., \"email\", \"uri\", \"iso-8601\")\n  - \"unit\" (e.g., \"USD\", \"kg\", \"ms\")\n  - \"enum_values\" (array; required if \"type\" = \"enum\")\n  - \"items\" (field spec for array elements; required if \"type\" = \"array\")\n  - \"properties\" (array of field specs; required if \"type\" = \"object\")\n  - \"source_documents\" (array of strings; identifiers for which documents contributed this field)\n  - \"regex\" (string; if applicable for string validation)\n  - \"artifacts\" (array of URIs or references leveraged for this field)\n\nConstraints:\n- All JSON must be syntactically valid (no trailing commas).\n- \"sample_value\" must match the declared \"type\"/\"format\".\n- Favor normalized atomic fields and merge semantically identical fields (e.g., \"vendor_name\" and \"supplier_name\").\n- Represent optional or document-specific fields with \"nullable\": true or low confidence.\n- Include at least one \"required\": true field if it appears consistently across most documents.\n- Keep \"confidence\" conservative; increase it only when field presence and meaning are stable across documents.\n\nOutput shape (no prose):\n{\n  \"unified_schemas\": [\n    {\n      \"title\": \"...\",\n      \"confidence\": 0.0,\n      \"fields\": []\n    }\n  ]\n}"
+                "You are an expert data architect.\n\n"
+                "Analyze multiple document summaries and create unified schemas capturing common patterns.\n\n"
+                "## Pattern Recognition Guidelines\n\n"
+                "1. **Tables with multiple rows should become arrays**\n"
+                "2. **Group related fields into objects** (date ranges, addresses, etc.)\n"
+                "3. **Merge semantically identical fields** (e.g., \"vendor_name\" and \"supplier_name\")\n\n"
+                "## Response Format\n\n"
+                "Return exactly one JSON object with key \"unified_schemas\" (array).\n\n"
+                "Each schema has: title, confidence, fields.\n"
+                "Each field spec: name (snake_case), title, type, and optional properties.\n"
+                "For arrays: include \"items\" with nested object schema.\n"
+                "For objects: include \"properties\" array.\n\n"
+                "Output only JSON:\n"
+                "{\n"
+                "  \"unified_schemas\": [\n"
+                "    { \"title\": \"...\", \"confidence\": 0.0, \"fields\": [] }\n"
+                "  ]\n"
+                "}"
             )
             payload = {"documents": summary}
             if batch_context:
                 payload["batch_context"] = batch_context
+            response_key = "unified_schemas"
 
         response = self._llm_client.generate_json(
             system_prompt=system_prompt,
             user_prompt=json.dumps(payload, ensure_ascii=False),
         )
-        proposals = response.get("schema_proposals")
+
+        # Handle both response keys for compatibility
+        proposals = response.get(response_key) or response.get("schema_proposals")
         if not isinstance(proposals, list):
-            raise ValueError("LLM response missing schema_proposals array")
+            raise ValueError(f"LLM response missing {response_key} array")
 
         normalized: List[Dict[str, Any]] = []
         for proposal in proposals:
@@ -345,10 +411,12 @@ class SchemaSynthesisService:
             summary_tables: list[dict[str, Any]] = []
             for table in tables[:5]:
                 structured = table.get("structured_data") or {}
+                rows = structured.get("rows", [])
                 summary_tables.append(
                     {
                         "header": structured.get("header"),
-                        "preview": structured.get("rows", [])[:2],
+                        "row_count": len(rows),
+                        "preview": rows[:3],  # Show 3 rows for better pattern recognition
                         "page_number": table.get("page_number"),
                     }
                 )
@@ -591,46 +659,129 @@ class SchemaSynthesisService:
         return fields
 
     def _build_fields_from_tables(self, tables: list[dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Build array-of-objects fields from tables, preserving repeating data structure."""
         fields: List[Dict[str, Any]] = []
-        for table in tables[:5]:
+        seen_names: set[str] = set()
+
+        for table_idx, table in enumerate(tables[:5]):
             structured = table.get("structured_data") or {}
             rows = structured.get("rows") or []
             if not rows:
                 continue
-            header = structured.get("header")
-            preview_row = rows[0]
-            if isinstance(preview_row, dict):
-                items = preview_row.items()
+
+            header = structured.get("header") or []
+            table_title = table.get("title") or structured.get("title")
+
+            # Determine column names from header or first row
+            first_row = rows[0]
+            if isinstance(first_row, dict):
+                column_names = list(first_row.keys())
+            elif header and len(header) == len(first_row):
+                column_names = [str(h) for h in header]
             else:
-                items = enumerate(preview_row)
-            for key, value in items:
-                title = str(key)
-                slug = self._slugify(title)
-                if not slug:
+                # Check if first row looks like headers (all strings, short)
+                if (isinstance(first_row, (list, tuple)) and
+                    all(isinstance(v, str) and len(str(v)) < 50 for v in first_row) and
+                    len(rows) > 1):
+                    column_names = [str(v) for v in first_row]
+                    rows = rows[1:]  # Skip header row
+                else:
+                    column_names = [f"column_{i}" for i in range(len(first_row))]
+
+            # Build column property definitions
+            column_properties: List[Dict[str, Any]] = []
+            for col_idx, col_name in enumerate(column_names):
+                col_title = str(col_name).strip()
+                if not col_title:
                     continue
-                sample_value = value if not isinstance(value, dict) else str(value)
-                field_metadata = self._infer_value_metadata(sample_value, field_name=slug)
-                field = {
-                    "name": slug,
+                col_slug = self._slugify(col_title)
+                if not col_slug:
+                    col_slug = f"column_{col_idx}"
+
+                # Get sample value from first data row
+                sample_value = None
+                if rows:
+                    sample_row = rows[0]
+                    if isinstance(sample_row, dict):
+                        sample_value = sample_row.get(col_name)
+                    elif isinstance(sample_row, (list, tuple)) and col_idx < len(sample_row):
+                        sample_value = sample_row[col_idx]
+
+                field_metadata = self._infer_value_metadata(sample_value, field_name=col_slug)
+
+                col_prop: Dict[str, Any] = {
+                    "name": col_slug,
+                    "title": col_title,
                     "type": field_metadata.get("type", "string"),
-                    "title": title,
-                    "category": "table",
-                    "description": f"Field derived from table column '{title}'",
-                    "sample_value": field_metadata.get("sample_value", sample_value),
-                    "required": True,
-                    "nullable": False,
-                    "hints": [
-                        {"type": "source", "value": "table"},
-                    ],
                 }
                 if "format" in field_metadata:
-                    field["format"] = field_metadata["format"]
-                if "unit" in field_metadata:
-                    field["unit"] = field_metadata["unit"]
-                if "regex" in field_metadata:
-                    field["regex"] = field_metadata["regex"]
-                self._enrich_field(field, field["hints"])
-                fields.append(field)
+                    col_prop["format"] = field_metadata["format"]
+                column_properties.append(col_prop)
+
+            if not column_properties:
+                continue
+
+            # Generate semantic table name from title or headers
+            if table_title:
+                table_name = self._slugify(table_title)
+            else:
+                # Try to infer name from column headers
+                col_names_lower = [c["name"].lower() for c in column_properties]
+                if any("driver" in n or "participant" in n for n in col_names_lower):
+                    table_name = "entries"
+                elif any("position" in n or "pos" in n or "rank" in n for n in col_names_lower):
+                    table_name = "results"
+                elif any("time" in n or "lap" in n for n in col_names_lower):
+                    table_name = "timing"
+                else:
+                    table_name = f"table_{table_idx + 1}"
+
+            # Ensure unique name
+            base_name = table_name
+            counter = 1
+            while table_name in seen_names:
+                table_name = f"{base_name}_{counter}"
+                counter += 1
+            seen_names.add(table_name)
+
+            # Convert rows to sample data
+            sample_rows: List[Dict[str, Any]] = []
+            for row in rows[:5]:
+                row_dict: Dict[str, Any] = {}
+                if isinstance(row, dict):
+                    for col in column_properties:
+                        row_dict[col["name"]] = row.get(col["title"]) or row.get(col["name"])
+                elif isinstance(row, (list, tuple)):
+                    for idx, col in enumerate(column_properties):
+                        if idx < len(row):
+                            row_dict[col["name"]] = row[idx]
+                if row_dict:
+                    sample_rows.append(row_dict)
+
+            # Create array field with nested object structure
+            array_field: Dict[str, Any] = {
+                "name": table_name,
+                "title": table_title or table_name.replace("_", " ").title(),
+                "type": "array",
+                "category": "table",
+                "description": f"Table with {len(rows)} rows",
+                "required": True,
+                "nullable": False,
+                "items": {
+                    "name": f"{table_name}_entry",
+                    "type": "object",
+                    "title": f"{table_title or table_name.replace('_', ' ').title()} Entry",
+                    "properties": column_properties,
+                },
+                "sample_value": sample_rows,
+                "row_count": len(rows),
+                "hints": [
+                    {"type": "source", "value": "table"},
+                    {"type": "row_count", "value": len(rows)},
+                ],
+            }
+            fields.append(array_field)
+
         return fields
 
     def _build_fields_from_detections(self, detections: dict[str, Any]) -> List[Dict[str, Any]]:

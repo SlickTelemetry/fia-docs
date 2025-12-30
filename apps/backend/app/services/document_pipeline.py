@@ -55,8 +55,55 @@ _SPACY_NLP: Optional["spacy.language.Language"] = None
 _SPACY_LOAD_FAILED = False
 
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-PHONE_PATTERN = re.compile(r"\+?\d[\d\s().-]{6,}\d")
+# Phone regex: require country code (+) OR standard separator format
+# This avoids matching driver numbers, prices, and other numeric data
+PHONE_PATTERN = re.compile(
+    r"(?:"
+    r"\+\d{1,3}[\s.-]?\d{1,4}[\s.-]?\d{1,4}[\s.-]?\d{1,9}"  # International: +1 234 567 8900
+    r"|"
+    r"\(\d{2,4}\)\s?\d{3,4}[\s.-]?\d{3,4}"  # (xxx) xxx-xxxx or (xxxx) xxxx xxxx
+    r"|"
+    r"\d{3}[\s.-]\d{3}[\s.-]\d{4}"  # xxx-xxx-xxxx (US format with required separators)
+    r")"
+)
+
+# Column labels that contain numeric data - values from these should NOT be treated as phone numbers
+NUMERIC_COLUMN_LABELS = frozenset({
+    "no", "no.", "#", "num", "number", "id", "driver", "car",
+    "price", "cost", "amount", "total", "sum", "qty", "quantity",
+    "position", "pos", "rank", "place", "points", "pts", "score",
+    "lap", "laps", "time", "gap", "interval", "speed", "rpm",
+    "year", "age", "count", "index", "row",
+})
+
 IMAGE_PIPELINE_ENABLED = False
+
+
+def _is_valid_phone_number(value: str) -> bool:
+    """Filter out false positive phone number detections.
+
+    Returns False for values that look like:
+    - Driver numbers (short digit sequences)
+    - Prices (numbers with decimal points)
+    - IDs (unformatted digit sequences)
+    """
+    if not value:
+        return False
+
+    # Must have at least 7 digits to be a phone number
+    digits_only = re.sub(r"[^\d]", "", value)
+    if len(digits_only) < 7:
+        return False
+
+    # Must have proper phone formatting (country code, parens, or separators)
+    has_plus = value.strip().startswith("+")
+    has_parens = "(" in value and ")" in value
+    has_separator = bool(re.search(r"[\s.-]", value))
+
+    if not (has_plus or has_parens or has_separator):
+        return False
+
+    return True
 
 
 @dataclass
@@ -186,6 +233,181 @@ class DocumentPipeline:
                 break
         return entities
 
+    @staticmethod
+    def _extract_headers(text: str, *, limit: int = 10) -> List[str]:
+        """Extract likely section headers from document text."""
+        if not text:
+            return []
+        headers: List[str] = []
+        seen: set[str] = set()
+        # Match lines that look like headers: ALL CAPS, numbered sections, or short standalone lines
+        header_patterns = [
+            re.compile(r"^([A-Z][A-Z\s]{4,60})$", re.MULTILINE),  # ALL CAPS lines
+            re.compile(r"^(\d+\.?\s+[A-Z][A-Za-z\s]{3,60})$", re.MULTILINE),  # Numbered sections
+            re.compile(r"^(Article\s+\d+[:\.\s].{3,60})$", re.MULTILINE | re.IGNORECASE),  # Article X
+            re.compile(r"^(Section\s+\d+[:\.\s].{3,60})$", re.MULTILINE | re.IGNORECASE),  # Section X
+        ]
+        for pattern in header_patterns:
+            for match in pattern.finditer(text[:10000]):
+                header = match.group(1).strip()
+                normalized = header.lower()
+                if normalized not in seen and len(header) > 3:
+                    seen.add(normalized)
+                    headers.append(header)
+                    if len(headers) >= limit:
+                        return headers
+        return headers
+
+    @staticmethod
+    def _extract_dates(text: str, *, limit: int = 5) -> List[str]:
+        """Extract date references from document text."""
+        if not text:
+            return []
+        dates: List[str] = []
+        seen: set[str] = set()
+        # Common date patterns
+        date_patterns = [
+            re.compile(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b"),  # DD/MM/YYYY or MM-DD-YYYY
+            re.compile(r"\b(\d{4}[/-]\d{1,2}[/-]\d{1,2})\b"),  # YYYY-MM-DD
+            re.compile(r"\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b", re.IGNORECASE),
+            re.compile(r"\b((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b", re.IGNORECASE),
+        ]
+        for pattern in date_patterns:
+            for match in pattern.finditer(text[:8000]):
+                date_str = match.group(1).strip()
+                normalized = date_str.lower()
+                if normalized not in seen:
+                    seen.add(normalized)
+                    dates.append(date_str)
+                    if len(dates) >= limit:
+                        return dates
+        return dates
+
+    @staticmethod
+    def _join_within_budget(
+        sections: List[tuple],
+        max_chars: int,
+    ) -> str:
+        """Join sections within character budget, deduplicating overlaps."""
+        if not sections:
+            return ""
+
+        # Track which character ranges we've included to avoid duplicates
+        included_ranges: List[tuple] = []
+        result_parts: List[str] = []
+        total_chars = 0
+
+        for label, content, start_pos in sections:
+            if not content or not content.strip():
+                continue
+
+            content = content.strip()
+            end_pos = start_pos + len(content)
+
+            # Check for overlap with already included ranges
+            is_duplicate = False
+            for inc_start, inc_end in included_ranges:
+                # If >50% overlap, skip this section
+                overlap_start = max(start_pos, inc_start)
+                overlap_end = min(end_pos, inc_end)
+                if overlap_end > overlap_start:
+                    overlap_size = overlap_end - overlap_start
+                    if overlap_size > len(content) * 0.5:
+                        is_duplicate = True
+                        break
+
+            if is_duplicate:
+                continue
+
+            # Check budget
+            separator = "\n\n[...]\n\n" if result_parts else ""
+            needed = len(separator) + len(content)
+            if total_chars + needed > max_chars:
+                # Try to fit partial content
+                available = max_chars - total_chars - len(separator)
+                if available > 200:  # Only include if meaningful
+                    content = content[:available].rsplit(" ", 1)[0] + "..."
+                else:
+                    continue
+
+            result_parts.append(content)
+            included_ranges.append((start_pos, end_pos))
+            total_chars += len(separator) + len(content)
+
+        return "\n\n[...]\n\n".join(result_parts)
+
+    @classmethod
+    def _build_smart_excerpt(cls, text: str, *, max_chars: int = 4000) -> str:
+        """Extract representative content from document structure."""
+        if not text:
+            return ""
+        if len(text) <= max_chars:
+            return text.strip()
+
+        sections: List[tuple] = []
+
+        # Always include first ~1500 chars (title, intro, context)
+        intro_size = min(1500, len(text) // 3)
+        sections.append(("intro", text[:intro_size], 0))
+
+        # Find section headers and include header + first paragraph (~400 chars)
+        header_pattern = re.compile(
+            r"^("
+            r"#{1,3}\s+.+|"  # Markdown headers
+            r"[A-Z][A-Z\s]{3,50}:?\s*$|"  # ALL CAPS headers
+            r"\d+\.\s+[A-Z].{3,60}$|"  # Numbered sections: "1. Introduction"
+            r"Article\s+\d+.{0,40}$|"  # Article X
+            r"Section\s+\d+.{0,40}$"  # Section X
+            r")",
+            re.MULTILINE,
+        )
+
+        for match in header_pattern.finditer(text[intro_size:-1000]):
+            actual_start = intro_size + match.start()
+            # Get header + next ~400 chars (first paragraph)
+            section_text = text[actual_start : actual_start + 400]
+            sections.append(("section", section_text, actual_start))
+
+        # Always include last ~1000 chars (conclusions, totals, findings)
+        conclusion_start = max(0, len(text) - 1000)
+        sections.append(("conclusion", text[conclusion_start:], conclusion_start))
+
+        return cls._join_within_budget(sections, max_chars)
+
+    def _build_summary_payload(
+        self,
+        doc: Dict[str, Any],
+        *,
+        tables: Optional[List[Any]] = None,
+        entities: Optional[List[Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Build enriched payload for summarization with structured context."""
+        text = doc.get("text", "")
+        table_list = tables or []
+
+        payload: Dict[str, Any] = {
+            "filename": doc.get("filename", "document"),
+            "word_count": len(text.split()) if text else 0,
+            "excerpt": self._build_smart_excerpt(text),
+            # Structured context signals
+            "detected_headers": self._extract_headers(text)[:10],
+            "table_count": len(table_list),
+            "table_headers": [
+                t.get("structured_data", {}).get("header", [])[:5]
+                for t in table_list[:3]
+                if isinstance(t.get("structured_data"), dict)
+            ],
+            "detected_entities": [
+                {"text": e["text"], "label": e["label"]}
+                for e in (entities or self._extract_entities(text, limit=20))[:15]
+            ],
+            "detected_dates": self._extract_dates(text)[:5],
+            "has_penalty_language": bool(
+                re.search(r"penalty|infringement|breach|violation|fine|sanction", text, re.I)
+            ),
+        }
+        return payload
+
     # ------------------------------------------------------------------ Pipelines
 
     def generate_summary(self, document_id: str) -> Optional[SummaryResult]:
@@ -210,11 +432,29 @@ class DocumentPipeline:
         extracted = self.ingestion_service.extract_document(storage_path, document_id=document_id)
         excerpt: Optional[str] = None
 
+        # Build enriched payload with structured context
+        tables_payload = [
+            {
+                "element_id": t.element_id,
+                "structured_data": parse_table_html(t.html) if hasattr(t, "html") else None,
+            }
+            for t in (extracted.tables or [])
+        ]
+        doc_context = {
+            "text": extracted.text,
+            "filename": filename,
+        }
+        enriched_payload = self._build_summary_payload(
+            doc_context,
+            tables=tables_payload,
+        )
+
         summary_payload = self.summary_service.summarize(
             text=extracted.text,
             filename=filename,
             word_count=extracted.word_count,
             document_id=document_id,
+            context=enriched_payload,
         )
         raw_summary = summary_payload.get("summary")
         summary_text = str(raw_summary or "").strip()
@@ -540,7 +780,10 @@ class DocumentPipeline:
             "statistics": {"top_tokens": self._top_tokens(text, limit=20), "entities": self._extract_entities(text, limit=50)},
             "detections": {
                 "emails": self._find_unique_matches(text, EMAIL_PATTERN),
-                "phone_numbers": self._find_unique_matches(text, PHONE_PATTERN),
+                "phone_numbers": [
+                    p for p in self._find_unique_matches(text, PHONE_PATTERN)
+                    if _is_valid_phone_number(p)
+                ],
             },
             "artifacts": {"raw_text_uri": raw_text_uri},
         }

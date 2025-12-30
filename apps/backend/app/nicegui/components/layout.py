@@ -7,6 +7,7 @@ from ..state import BatchSessionState
 from ..tasks import ProgressSubscription
 from .documents import render_documents_panel
 from .progress import render_progress_panel
+from .prompt_editor import render_prompt_editor
 from .recent_activity import render_recent_activity
 from .schemas import render_schema_panel
 from .server_docs import render_server_documents
@@ -30,18 +31,32 @@ def register_page():
             progress_subscription.stop()
 
         with ui.column().classes("min-h-screen bg-slate-950 text-slate-100 w-full"):
+            # Header
             with ui.column().classes("px-6 py-6 border-b border-slate-800"):
                 ui.label("AI Document Intelligence").classes("text-2xl font-semibold")
                 ui.label(
                     "Monitor progress and curate schemas from a single console."
                 ).classes("text-sm text-slate-400")
+
+            # Prompt editor - full width at top
+            with ui.column().classes("w-full px-6 pt-6"):
+                with ui.expansion(
+                    "Configure AI Prompts",
+                    icon="tune",
+                ).classes("w-full bg-slate-900/40 border border-slate-800 rounded"):
+                    render_prompt_editor()
+
+            # Document summaries - full width
+            with ui.column().classes("w-full px-6 pt-4"):
+                render_documents_panel(state, ensure_batch_id)
+
+            # Three-column layout for remaining panels
             with ui.row().classes(
-                "w-full gap-4 px-6 pb-8 flex-wrap lg:flex-nowrap items-start min-h-0"
+                "w-full gap-4 px-6 pb-8 pt-4 flex-wrap lg:flex-nowrap items-start min-h-0"
             ):
                 with ui.column().classes("w-full lg:w-72 min-w-0 gap-4"):
                     render_server_documents(state, ensure_batch_id)
                 with ui.column().classes("flex-1 w-full min-w-0 gap-4"):
-                    render_documents_panel(state, ensure_batch_id)
                     render_progress_panel(state)
                     render_schema_panel(state, ensure_batch_id)
                 with ui.column().classes("w-full lg:w-80 min-w-0"):

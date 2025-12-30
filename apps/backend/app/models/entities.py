@@ -244,18 +244,57 @@ class DocumentSchemaSnapshot(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
 
 
+class AgentPromptType(str, Enum):
+    """Types of agent prompts that can be customized."""
+    SUMMARY = "summary"
+    TABLE_NORMALIZER = "table_normalizer"
+    EXTRACTION = "extraction"
+
+
+class AgentPrompt(SQLModel, table=True):
+    """Stores custom prompts for AI agents, allowing domain-specific customization."""
+    __tablename__ = "agent_prompts"
+
+    id: str = Field(default_factory=generate_id, primary_key=True)
+    prompt_type: AgentPromptType = Field(
+        ...,
+        sa_column=Column(
+            SAEnum(
+                AgentPromptType,
+                name="agentprompttype",
+                native_enum=True,
+                values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            ),
+            nullable=False,
+            unique=True,
+        ),
+    )
+    name: str = Field(..., nullable=False)
+    description: Optional[str] = Field(default=None, nullable=True)
+    prompt_text: str = Field(
+        ...,
+        sa_column=Column(Text, nullable=False),
+    )
+    is_active: bool = Field(default=True, nullable=False)
+    version: int = Field(default=1, nullable=False)
+    created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
+    updated_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
+
+
 __all__ = [
     "AgentOutput",
+    "AgentPrompt",
+    "AgentPromptType",
     "Batch",
     "BatchStatus",
     "Document",
     "DocumentStatus",
+    "DocumentSchemaSnapshot",
     "ExtractionJob",
     "ExtractionJobStatus",
+    "NormalizedTableOutput",
     "SchemaProposal",
     "StructuralMap",
-    "NormalizedTableOutput",
-    "DocumentSchemaSnapshot",
     "WorkflowRun",
     "WorkflowStatus",
     "generate_id",

@@ -1,3 +1,4 @@
+"""Document summaries panel with modern card-based design."""
 from __future__ import annotations
 
 import asyncio
@@ -11,35 +12,78 @@ from ..backend import backend_client
 from ..config import INTERVALS
 from ..state import BatchSessionState, DocumentSummary
 
-STATUS_LABELS = {
-    "queued": "Queued",
-    "summarizing": "Summarizing",
-    "ready_for_analysis": "Ready",
-    "analysis_queued": "Analysis queued",
-    "processing": "Processing",
-    "completed": "Analyzed",
-    "failed": "Failed",
+
+# Status configuration with colors and icons
+STATUS_CONFIG = {
+    "queued": {
+        "label": "Queued",
+        "color": "bg-slate-600",
+        "text": "text-slate-300",
+        "icon": "schedule",
+    },
+    "summarizing": {
+        "label": "Summarizing",
+        "color": "bg-blue-500",
+        "text": "text-blue-100",
+        "icon": "auto_awesome",
+        "pulse": True,
+    },
+    "ready_for_analysis": {
+        "label": "Ready",
+        "color": "bg-amber-500",
+        "text": "text-amber-100",
+        "icon": "check_circle",
+    },
+    "analysis_queued": {
+        "label": "Analysis Queued",
+        "color": "bg-indigo-500",
+        "text": "text-indigo-100",
+        "icon": "pending",
+    },
+    "processing": {
+        "label": "Processing",
+        "color": "bg-purple-500",
+        "text": "text-purple-100",
+        "icon": "sync",
+        "pulse": True,
+    },
+    "completed": {
+        "label": "Completed",
+        "color": "bg-emerald-500",
+        "text": "text-emerald-100",
+        "icon": "task_alt",
+    },
+    "failed": {
+        "label": "Failed",
+        "color": "bg-red-500",
+        "text": "text-red-100",
+        "icon": "error",
+    },
 }
 
 
-async def _refresh_documents(state: BatchSessionState, table: ui.table, selected_document_ids: set[str]) -> None:
-    if not state.batch_id:
-        table.rows = []
-        selected_document_ids.clear()
-        table._props["selected"] = []
-        table.update()
-        return
-    response = await backend_client.list_documents(state.batch_id)
-    state.update_documents(response.documents)
-    table.rows = [_row_from_document(doc) for doc in response.documents]
-    selected_document_ids.intersection_update({doc.document_id for doc in response.documents})
-    table._props["selected"] = [
-        row for row in table.rows if row["document_id"] in selected_document_ids
-    ]
-    table.update()
+def _format_file_size(size_bytes: Optional[int]) -> str:
+    """Format file size in human-readable format."""
+    if not size_bytes:
+        return ""
+    for unit in ["B", "KB", "MB", "GB"]:
+        if size_bytes < 1024:
+            return f"{size_bytes:.1f} {unit}" if unit != "B" else f"{size_bytes} {unit}"
+        size_bytes /= 1024
+    return f"{size_bytes:.1f} TB"
+
+
+def _format_word_count(count: Optional[int]) -> str:
+    """Format word count with K suffix for large numbers."""
+    if not count:
+        return ""
+    if count >= 1000:
+        return f"{count / 1000:.1f}K words"
+    return f"{count} words"
 
 
 def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], Awaitable[str]]):
+    """Render the document summaries panel with modern card design."""
     client = context.client
 
     def notify(message: str, **kwargs) -> None:
@@ -48,252 +92,413 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
         with client:
             ui.notify(message, **kwargs)
 
-    columns = [
-        {"name": "filename", "label": "Filename", "field": "filename"},
-        {"name": "status", "label": "Status", "field": "status_label"},
-        {"name": "summary", "label": "Summary", "field": "summary"},
-    ]
-    with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100"):
-        ui.label("Document Summaries").classes("text-lg font-semibold")
-        table = ui.table(columns=columns, rows=[]).classes(
-            "w-full text-slate-100 mt-4"
-        )
-        table.props('wrap-cells grid row-key=document_id selection="multiple"')
+    # State
+    selected_ids: set[str] = set()
+    view_mode = {"value": "cards"}  # "cards" or "table"
+    filter_status = {"value": "all"}
+    card_container_ref: Dict[str, ui.element] = {}
 
     document_lock = asyncio.Lock()
-    selected_document_ids: set[str] = set()
 
-    def _extract_document_ids(payload: Any) -> set[str]:
-        ids: set[str] = set()
-        items: list[Any] = []
-        if isinstance(payload, dict):
-            for key in ("rows", "added", "selection", "selected", "keys", "addedKeys"):
-                value = payload.get(key)
-                if isinstance(value, list):
-                    items.extend(value)
-            if isinstance(payload.get("rowKey"), (str, int)):
-                items.append(payload["rowKey"])
-        elif isinstance(payload, list):
-            items = payload
-        for item in items:
-            if isinstance(item, dict):
-                doc_id = item.get("document_id") or item.get("id") or item.get("key")
-            elif item is not None:
-                doc_id = str(item)
-            else:
-                doc_id = None
-            if doc_id:
-                ids.add(doc_id)
-        return ids
-
-    def handle_selection(event) -> None:
-        ids = _extract_document_ids(event.args)
-        selected_document_ids.clear()
-        selected_document_ids.update(ids)
-        table._props["selected"] = [
-            row for row in table.rows if row.get("document_id") in selected_document_ids
-        ]
-        table.update()
-
-    table.on("selection", handle_selection)
-
-    async def sync_documents() -> None:
+    async def refresh_documents() -> None:
+        """Refresh documents from backend."""
         if document_lock.locked():
             return
         async with document_lock:
-            await _refresh_documents(state, table, selected_document_ids)
+            if not state.batch_id:
+                state.documents = []
+                rebuild_view()
+                return
+            response = await backend_client.list_documents(state.batch_id)
+            state.update_documents(response.documents)
+            rebuild_view()
 
-    ui.timer(INTERVALS.documents, lambda: asyncio.create_task(sync_documents()))
+    def rebuild_view() -> None:
+        """Rebuild the document view based on current state and filters."""
+        if "container" not in card_container_ref:
+            return
 
-    async def start_ready_documents(document_ids: Optional[List[str]] = None) -> None:
+        container = card_container_ref["container"]
+        container.clear()
+
+        # Filter documents
+        docs = state.documents
+        if filter_status["value"] != "all":
+            docs = [d for d in docs if d.status == filter_status["value"]]
+
+        if not docs:
+            with container:
+                with ui.column().classes("items-center justify-center py-12 text-center"):
+                    ui.icon("description", size="3rem").classes("text-slate-600")
+                    ui.label("No documents yet").classes("text-lg text-slate-500 mt-2")
+                    ui.label(
+                        "Upload documents or select from server files to get started"
+                    ).classes("text-sm text-slate-600")
+            return
+
+        if view_mode["value"] == "cards":
+            with container:
+                for doc in docs:
+                    render_document_card(doc)
+        else:
+            with container:
+                render_documents_table(docs)
+
+    def toggle_selection(doc_id: str) -> None:
+        """Toggle document selection."""
+        if doc_id in selected_ids:
+            selected_ids.discard(doc_id)
+        else:
+            selected_ids.add(doc_id)
+        update_selection_count()
+
+    def update_selection_count() -> None:
+        """Update the selection count display."""
+        if "selection_label" in card_container_ref:
+            card_container_ref["selection_label"].set_text(
+                f"{len(selected_ids)} selected" if selected_ids else "None selected"
+            )
+
+    def render_document_card(doc: DocumentSummary) -> None:
+        """Render a single document as a card."""
+        status_cfg = STATUS_CONFIG.get(doc.status, STATUS_CONFIG["queued"])
+        is_selected = doc.document_id in selected_ids
+
+        card_classes = (
+            "w-full rounded-lg border p-4 transition-all cursor-pointer hover:border-slate-600 "
+            + ("border-emerald-500 bg-emerald-500/10" if is_selected else "border-slate-700 bg-slate-800/40")
+        )
+
+        with ui.card().classes(card_classes).on(
+            "click", lambda _, d=doc: open_document_detail(d)
+        ):
+            # Header row: checkbox, filename, status badge
+            with ui.row().classes("items-start justify-between w-full gap-3"):
+                # Left side: checkbox + file info
+                with ui.row().classes("items-start gap-3 flex-1 min-w-0"):
+                    ui.checkbox(
+                        value=is_selected,
+                        on_change=lambda e, d=doc.document_id: toggle_selection(d),
+                    ).classes("mt-1").props("dense")
+
+                    with ui.column().classes("flex-1 min-w-0 gap-1"):
+                        # Filename with icon
+                        with ui.row().classes("items-center gap-2"):
+                            ui.icon("description", size="sm").classes("text-slate-400")
+                            ui.label(doc.filename).classes(
+                                "font-medium text-slate-100 truncate"
+                            )
+
+                        # Meta info row
+                        with ui.row().classes("items-center gap-3 text-xs text-slate-500"):
+                            if doc.word_count:
+                                with ui.row().classes("items-center gap-1"):
+                                    ui.icon("notes", size="xs")
+                                    ui.label(_format_word_count(doc.word_count))
+                            if doc.size_bytes:
+                                with ui.row().classes("items-center gap-1"):
+                                    ui.icon("storage", size="xs")
+                                    ui.label(_format_file_size(doc.size_bytes))
+                            if doc.content_type:
+                                ui.label(doc.content_type.split("/")[-1].upper()).classes(
+                                    "px-1.5 py-0.5 rounded bg-slate-700/50"
+                                )
+
+                # Right side: status badge
+                badge_classes = f"px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 {status_cfg['color']} {status_cfg['text']}"
+                if status_cfg.get("pulse"):
+                    badge_classes += " animate-pulse"
+
+                with ui.row().classes(badge_classes):
+                    ui.icon(status_cfg["icon"], size="xs")
+                    ui.label(status_cfg["label"])
+
+            # Summary section
+            if doc.summary:
+                ui.separator().classes("my-3 bg-slate-700/50")
+
+                with ui.column().classes("gap-2"):
+                    # Summary text
+                    summary_preview = doc.summary[:200] + "..." if len(doc.summary) > 200 else doc.summary
+                    ui.label(summary_preview).classes("text-sm text-slate-300 leading-relaxed")
+
+                    # Highlights
+                    if doc.summary_highlights:
+                        with ui.row().classes("flex-wrap gap-2 mt-2"):
+                            for highlight in doc.summary_highlights[:3]:
+                                with ui.row().classes(
+                                    "items-center gap-1 px-2 py-1 rounded bg-slate-700/40 text-xs text-slate-400"
+                                ):
+                                    ui.icon("arrow_right", size="xs").classes("text-emerald-400")
+                                    ui.label(highlight[:60] + "..." if len(highlight) > 60 else highlight)
+
+            elif doc.status == "summarizing":
+                ui.separator().classes("my-3 bg-slate-700/50")
+                with ui.row().classes("items-center gap-2 text-sm text-slate-500"):
+                    ui.spinner(size="sm").classes("text-blue-400")
+                    ui.label("Generating summary...")
+
+    def render_documents_table(docs: List[DocumentSummary]) -> None:
+        """Render documents in table format."""
+        columns = [
+            {"name": "select", "label": "", "field": "select", "align": "center"},
+            {"name": "filename", "label": "Filename", "field": "filename", "align": "left"},
+            {"name": "status", "label": "Status", "field": "status_label", "align": "center"},
+            {"name": "words", "label": "Words", "field": "word_count", "align": "right"},
+            {"name": "summary", "label": "Summary", "field": "summary_preview", "align": "left"},
+        ]
+
+        rows = []
+        for doc in docs:
+            status_cfg = STATUS_CONFIG.get(doc.status, STATUS_CONFIG["queued"])
+            rows.append({
+                "document_id": doc.document_id,
+                "filename": doc.filename,
+                "status": doc.status,
+                "status_label": status_cfg["label"],
+                "word_count": _format_word_count(doc.word_count) or "-",
+                "summary_preview": (doc.summary or "")[:100] + "..." if doc.summary and len(doc.summary) > 100 else (doc.summary or "-"),
+            })
+
+        table = ui.table(columns=columns, rows=rows).classes("w-full text-slate-100")
+        table.props('wrap-cells grid row-key=document_id dense')
+        table.on("rowClick", lambda e: handle_table_row_click(e, docs))
+
+    def handle_table_row_click(event, docs: List[DocumentSummary]) -> None:
+        """Handle table row click to open detail dialog."""
+        doc_id = None
+        if isinstance(event.args, dict):
+            if "row" in event.args and isinstance(event.args["row"], dict):
+                doc_id = event.args["row"].get("document_id")
+        if doc_id:
+            doc = next((d for d in docs if d.document_id == doc_id), None)
+            if doc:
+                open_document_detail(doc)
+
+    # Detail dialog
+    detail_dialog = ui.dialog().classes("w-full max-w-2xl")
+
+    def open_document_detail(doc: DocumentSummary) -> None:
+        """Open the document detail dialog."""
+        detail_dialog.clear()
+        status_cfg = STATUS_CONFIG.get(doc.status, STATUS_CONFIG["queued"])
+
+        with detail_dialog:
+            with ui.card().classes("w-full bg-slate-900 border border-slate-700"):
+                # Header
+                with ui.row().classes("items-start justify-between w-full"):
+                    with ui.column().classes("gap-1"):
+                        ui.label(doc.filename).classes("text-xl font-semibold text-slate-100")
+                        with ui.row().classes("items-center gap-3 text-sm text-slate-400"):
+                            if doc.word_count:
+                                ui.label(f"{doc.word_count:,} words")
+                            if doc.character_count:
+                                ui.label(f"{doc.character_count:,} chars")
+                            if doc.size_bytes:
+                                ui.label(_format_file_size(doc.size_bytes))
+
+                    # Status badge
+                    with ui.row().classes(
+                        f"px-3 py-1.5 rounded-full text-sm font-medium {status_cfg['color']} {status_cfg['text']}"
+                    ):
+                        ui.icon(status_cfg["icon"], size="sm")
+                        ui.label(status_cfg["label"])
+
+                ui.separator().classes("my-4 bg-slate-700")
+
+                # Summary section
+                with ui.column().classes("gap-3"):
+                    ui.label("Summary").classes("text-sm font-semibold text-slate-400 uppercase tracking-wide")
+
+                    if doc.summary:
+                        ui.label(doc.summary).classes("text-slate-200 leading-relaxed")
+                    else:
+                        ui.label("No summary available yet.").classes("text-slate-500 italic")
+
+                    # Highlights
+                    if doc.summary_highlights:
+                        ui.label("Key Points").classes(
+                            "text-sm font-semibold text-slate-400 uppercase tracking-wide mt-4"
+                        )
+                        with ui.column().classes("gap-2"):
+                            for highlight in doc.summary_highlights:
+                                with ui.row().classes("items-start gap-2"):
+                                    ui.icon("chevron_right", size="sm").classes("text-emerald-400 mt-0.5")
+                                    ui.label(highlight).classes("text-sm text-slate-300")
+
+                # Workflow metrics (loaded async)
+                metrics_container = ui.column().classes("mt-4 gap-2")
+
+                async def load_workflow_data() -> None:
+                    if not state.batch_id:
+                        return
+                    workflow = state.workflow_cache.get(doc.document_id)
+                    if not workflow:
+                        workflow = await backend_client.get_workflow_state(state.batch_id, doc.document_id)
+                        if workflow:
+                            state.cache_workflow_state(doc.document_id, workflow)
+
+                    metrics_container.clear()
+                    with metrics_container:
+                        if workflow and (workflow.summary or workflow.analysis):
+                            ui.label("Processing Metrics").classes(
+                                "text-sm font-semibold text-slate-400 uppercase tracking-wide"
+                            )
+                            with ui.row().classes("flex-wrap gap-3"):
+                                if workflow.summary and workflow.summary.metrics:
+                                    for key, val in workflow.summary.metrics.items():
+                                        if isinstance(val, (int, float)):
+                                            with ui.column().classes(
+                                                "px-3 py-2 rounded bg-slate-800/60 border border-slate-700"
+                                            ):
+                                                ui.label(str(key).replace("_", " ").title()).classes(
+                                                    "text-xs text-slate-500"
+                                                )
+                                                ui.label(
+                                                    f"{val:.2f}" if isinstance(val, float) else str(val)
+                                                ).classes("text-sm font-medium text-slate-200")
+
+                asyncio.create_task(load_workflow_data())
+
+                ui.separator().classes("my-4 bg-slate-700")
+
+                # Action buttons
+                with ui.row().classes("gap-3"):
+                    async def start_analysis() -> None:
+                        await start_analysis_for_docs([doc.document_id])
+                        detail_dialog.close()
+
+                    async def reset_summary() -> None:
+                        if state.batch_id:
+                            await backend_client.remove_summary(state.batch_id, doc.document_id)
+                            notify(f"Cleared summary for {doc.filename}", color="green")
+                            await refresh_documents()
+                        detail_dialog.close()
+
+                    ui.button("Start Analysis", icon="play_arrow", on_click=start_analysis).classes(
+                        "bg-emerald-500 text-slate-950 font-semibold"
+                    )
+                    ui.button("Reset Summary", icon="refresh", on_click=reset_summary).props("flat").classes(
+                        "text-orange-400"
+                    )
+                    ui.button("Close", on_click=detail_dialog.close).props("flat").classes("text-slate-400")
+
+        detail_dialog.open()
+
+    async def start_analysis_for_docs(doc_ids: Optional[List[str]] = None) -> None:
+        """Start analysis for specified documents or selected ones."""
         if not state.batch_id:
             await ensure_batch()
-        target_ids = document_ids
-        used_selection = document_ids is None and bool(selected_document_ids)
-        if target_ids is None and selected_document_ids:
-            target_ids = list(selected_document_ids)
+
+        target_ids = doc_ids or list(selected_ids) if selected_ids else None
+
         try:
             response = await backend_client.start_analysis(state.batch_id, target_ids)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             notify(f"Failed to start analysis: {exc}", color="red")
             return
-        queued_count = len(response.queued)
-        skipped_count = len(response.skipped)
-        missing_count = len(response.missing)
-        if queued_count:
-            notify(f"Queued analysis for {queued_count} document(s)", color="green")
-        if skipped_count or missing_count:
-            reasons = {getattr(item, "reason", None) for item in response.skipped}
-            reason_text = "; ".join(sorted({r for r in reasons if r}))
-            details: list[str] = []
-            if skipped_count:
-                details.append(f"{skipped_count} skipped" + (f" ({reason_text})" if reason_text else ""))
-            if missing_count:
-                details.append(f"{missing_count} missing")
-            notify("Some documents were not started: " + ", ".join(details), color="orange")
-        if not queued_count and not skipped_count and not missing_count:
+
+        if response.queued:
+            notify(f"Queued analysis for {len(response.queued)} document(s)", color="green")
+        if response.skipped or response.missing:
+            parts = []
+            if response.skipped:
+                parts.append(f"{len(response.skipped)} skipped")
+            if response.missing:
+                parts.append(f"{len(response.missing)} missing")
+            notify("Some documents were not started: " + ", ".join(parts), color="orange")
+        if not response.queued and not response.skipped and not response.missing:
             notify("No documents ready for analysis", color="orange")
-        await sync_documents()
-        if used_selection:
-            selected_document_ids.clear()
-            table._props["selected"] = []
-            table.update()
 
-    async def remove_summary(document: DocumentSummary) -> None:
-        if not state.batch_id:
-            await ensure_batch()
-        await backend_client.remove_summary(state.batch_id, document.document_id)
-        notify(f"Cleared summary for {document.filename}", color="green")
-        await sync_documents()
+        selected_ids.clear()
+        update_selection_count()
+        await refresh_documents()
 
-    dialog = ui.dialog()
+    # Main panel layout
+    with ui.card().classes("w-full min-w-0 bg-slate-900/60 border border-slate-800 text-slate-100"):
+        # Header
+        with ui.row().classes("items-center justify-between w-full"):
+            with ui.row().classes("items-center gap-3"):
+                ui.icon("folder_open", size="md").classes("text-emerald-400")
+                ui.label("Document Summaries").classes("text-lg font-semibold")
+                # Document count badge
+                count_badge = ui.label("0").classes(
+                    "px-2 py-0.5 rounded-full text-xs bg-slate-700 text-slate-300"
+                )
 
-    def open_detail_dialog(document: DocumentSummary) -> None:
-        dialog.clear()
-        with dialog:
-            ui.label(document.filename).classes("text-lg font-semibold text-slate-100")
-            ui.label(f"Status: {STATUS_LABELS.get(document.status, document.status)}").classes(
-                "text-sm text-slate-400"
-            )
-            if document.summary:
-                ui.label(document.summary).classes("text-sm text-slate-200 mt-2")
-            else:
-                ui.label("No summary available yet.").classes("text-sm text-slate-500 mt-2")
-            with ui.row().classes("mt-3 gap-3"):
-                async def handle_start_analysis(document_id: str) -> None:
-                    await start_ready_documents([document_id])
+            with ui.row().classes("items-center gap-2"):
+                # View mode toggle
+                def set_view(mode: str) -> None:
+                    view_mode["value"] = mode
+                    rebuild_view()
 
-                async def handle_reset_summary(target: DocumentSummary) -> None:
-                    await remove_summary(target)
+                with ui.button_group().props("flat"):
+                    ui.button(icon="grid_view", on_click=lambda: set_view("cards")).props(
+                        "flat" if view_mode["value"] != "cards" else ""
+                    ).classes("text-slate-400" if view_mode["value"] != "cards" else "bg-slate-700")
+                    ui.button(icon="view_list", on_click=lambda: set_view("table")).props(
+                        "flat" if view_mode["value"] != "table" else ""
+                    ).classes("text-slate-400" if view_mode["value"] != "table" else "bg-slate-700")
 
-                ui.button(
-                    "Start analysis",
-                    on_click=lambda doc_id=document.document_id: handle_start_analysis(doc_id),
-                ).classes("bg-emerald-500 text-slate-950")
-                ui.button(
-                    "Reset summary",
-                    on_click=lambda target=document: handle_reset_summary(target),
-                ).classes("bg-rose-600 text-slate-100")
-            workflow_container = ui.column().classes(
-                "mt-4 w-full rounded-lg border border-slate-800 bg-slate-950/40 p-3"
-            )
+                ui.button(icon="refresh", on_click=lambda: asyncio.create_task(refresh_documents())).props(
+                    "flat round dense"
+                ).classes("text-slate-400")
 
-            async def hydrate_workflow() -> None:
-                if not state.batch_id:
-                    return
-                workflow = state.workflow_cache.get(document.document_id)
-                if workflow is None:
-                    workflow = await backend_client.get_workflow_state(state.batch_id, document.document_id)
-                    if workflow:
-                        state.cache_workflow_state(document.document_id, workflow)
-                workflow_container.clear()
-                if not workflow:
-                    with workflow_container:
-                        ui.label("Workflow data unavailable yet.").classes("text-sm text-slate-500")
-                    return
-                with workflow_container:
-                    ui.label("Summary Metrics").classes("text-sm font-semibold text-slate-200")
-                    metrics = workflow.summary.metrics if workflow.summary else None
-                    ui.label(_format_metrics(metrics)).classes("text-xs text-slate-400")
-                    ui.label("Analysis Metrics").classes("text-sm font-semibold text-slate-200 mt-3")
-                    analysis_metrics = workflow.analysis.metrics if workflow.analysis else None
-                    ui.label(_format_metrics(analysis_metrics)).classes("text-xs text-slate-400")
+        # Filters row
+        with ui.row().classes("items-center gap-4 mt-3"):
+            # Status filter
+            status_options = ["all"] + list(STATUS_CONFIG.keys())
+            status_labels = {"all": "All Statuses"} | {k: v["label"] for k, v in STATUS_CONFIG.items()}
 
-            asyncio.create_task(hydrate_workflow())
+            def on_filter_change(val: str) -> None:
+                filter_status["value"] = val
+                rebuild_view()
 
-            extraction_container = ui.column().classes(
-                "mt-4 w-full rounded-lg border border-slate-800 bg-slate-950/40 p-3"
+            ui.select(
+                options=status_options,
+                value=filter_status["value"],
+                on_change=lambda e: on_filter_change(e.value),
+            ).props('dense options-dense outlined').classes("min-w-40").bind_value_to(
+                filter_status, "value", lambda x: status_labels.get(x, x)
             )
 
-            async def hydrate_extractions() -> None:
-                if not state.batch_id:
-                    return
-                if not state.extraction_outputs:
-                    response = await backend_client.list_extraction_results(state.batch_id)
-                    state.update_extraction_outputs(response)
-                outputs = state.extraction_outputs.get(document.document_id, [])
-                extraction_container.clear()
-                if not outputs:
-                    with extraction_container:
-                        ui.label("No extraction outputs yet.").classes("text-sm text-slate-500")
-                    return
-                for output in outputs:
-                    with extraction_container:
-                        ui.label(_format_output_title(output)).classes(
-                            "text-sm font-semibold text-slate-200"
-                        )
-                        ui.label(f"Confidence: {round((output.confidence or 0) * 100)}%").classes(
-                            "text-xs text-slate-400"
-                        )
-                        ui.button(
-                            "Download JSON",
-                            on_click=lambda payload=output.payload: ui.download(
-                                json.dumps(payload, indent=2), filename=f"{output.schema_id}-extraction.json"
-                            ),
-                        ).classes("text-xs text-slate-950 bg-slate-200 mt-1")
+            # Selection info
+            card_container_ref["selection_label"] = ui.label("None selected").classes(
+                "text-xs text-slate-500"
+            )
 
-            asyncio.create_task(hydrate_extractions())
+        # Document container - full width, scrollable with larger height
+        card_container_ref["container"] = ui.column().classes("w-full gap-3 mt-4 max-h-[32rem] overflow-y-auto")
 
-        dialog.open()
+        # Action buttons
+        with ui.row().classes("mt-4 gap-3 pt-3 border-t border-slate-700"):
+            ui.button(
+                "Start Analysis",
+                icon="play_arrow",
+                on_click=lambda: asyncio.create_task(start_analysis_for_docs()),
+            ).classes("bg-emerald-500 text-slate-950 font-semibold")
 
-    table.on("rowClick", lambda e: _handle_row_click(e, state, dialog, open_detail_dialog))
+            def select_all() -> None:
+                selected_ids.clear()
+                selected_ids.update(d.document_id for d in state.documents)
+                update_selection_count()
+                rebuild_view()
 
-    async def handle_start_ready_documents() -> None:
-        await start_ready_documents(None)
+            def clear_selection() -> None:
+                selected_ids.clear()
+                update_selection_count()
+                rebuild_view()
 
-    async def handle_refresh() -> None:
-        await sync_documents()
+            ui.button("Select All", on_click=select_all).props("flat").classes("text-slate-400")
+            ui.button("Clear Selection", on_click=clear_selection).props("flat").classes("text-slate-400")
 
-    with ui.row().classes("mt-4 gap-3"):
-        ui.button(
-            "Start analysis for ready documents",
-            on_click=handle_start_ready_documents,
-        ).classes("bg-emerald-500 text-slate-950")
-        ui.button("Refresh", on_click=handle_refresh).props("flat")
+    # Auto-refresh timer
+    async def periodic_refresh() -> None:
+        await refresh_documents()
+        if "container" in card_container_ref and state.documents:
+            count_badge.set_text(str(len(state.documents)))
 
+    ui.timer(INTERVALS.documents, lambda: asyncio.create_task(periodic_refresh()))
 
-def _row_from_document(document: DocumentSummary) -> Dict[str, str]:
-    return {
-        "document_id": document.document_id,
-        "filename": document.filename,
-        "status": document.status,
-        "status_label": STATUS_LABELS.get(document.status, document.status),
-        "summary": (document.summary or "").strip()[:140],
-    }
-
-
-def _handle_row_click(event, state: BatchSessionState, dialog: ui.dialog, open_dialog: Callable[[DocumentSummary], None]) -> None:
-    document_id: Optional[str] = None
-    if isinstance(event.args, dict):
-        if "row" in event.args and isinstance(event.args["row"], dict):
-            document_id = event.args["row"].get("document_id")
-        elif "rowKey" in event.args:
-            document_id = event.args["rowKey"]
-    if not document_id:
-        return
-    document = next((doc for doc in state.documents if doc.document_id == document_id), None)
-    if document is None:
-        return
-    open_dialog(document)
-
-
-def _format_metrics(metrics: Optional[dict]) -> str:
-    if not metrics:
-        return "No metrics provided"
-    parts = []
-    for key, value in metrics.items():
-        if isinstance(value, (int, float)):
-            parts.append(f"{key}={value}")
-        elif isinstance(value, str):
-            parts.append(f"{key}={value[:16]}")
-    return " · ".join(parts) if parts else "No metrics provided"
-
-
-def _format_output_title(output: AgentOutputPayload) -> str:
-    payload = output.payload or {}
-    schema = payload.get("schema") if isinstance(payload, dict) else None
-    if isinstance(schema, dict):
-        title = schema.get("title")
-        if isinstance(title, str) and title.strip():
-            return title
-    return output.schema_id
+    # Initial load
+    asyncio.create_task(refresh_documents())

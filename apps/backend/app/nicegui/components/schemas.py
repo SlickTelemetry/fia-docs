@@ -216,14 +216,6 @@ def _render_schemas_table(
     toggle_selection: Callable[[str, bool], None],
 ) -> None:
     """Render schema proposals with their fields in tables."""
-    field_columns = [
-        {"name": "name", "label": "Field", "field": "name", "align": "left", "style": "width: 18%"},
-        {"name": "type", "label": "Type", "field": "type", "align": "left", "style": "width: 12%"},
-        {"name": "description", "label": "Description", "field": "description", "align": "left", "style": "width: 40%"},
-        {"name": "required", "label": "Req", "field": "required", "align": "center", "style": "width: 8%"},
-        {"name": "sample", "label": "Sample", "field": "sample", "align": "left", "style": "width: 22%"},
-    ]
-
     ui.add_head_html("""
     <style>
         .schema-fields-table {
@@ -253,6 +245,21 @@ def _render_schemas_table(
         .schema-fields-table tbody tr:hover td {
             background: rgb(51 65 85 / 0.3);
         }
+        .schema-data-table thead tr th {
+            background: rgb(30 41 59);
+            color: rgb(226 232 240);
+            font-weight: 600;
+            font-size: 0.65rem;
+            padding: 4px 6px;
+        }
+        .schema-data-table tbody tr td {
+            font-size: 0.7rem;
+            color: rgb(203 213 225);
+            padding: 3px 6px;
+        }
+        .schema-data-table tbody tr:hover td {
+            background: rgb(51 65 85 / 0.3);
+        }
     </style>
     """)
 
@@ -279,27 +286,113 @@ def _render_schemas_table(
                             meta += f" · {variant.document_label}"
                         ui.label(meta).classes("text-[11px] text-slate-400")
 
-            # Fields table
-            rows: List[dict] = []
+            # Render each field
             for idx, field in enumerate(variant.fields):
-                field_name = _get_field_value(field, "name") or f"field_{idx + 1}"
-                field_type = _get_field_value(field, "type") or "—"
-                rows.append({
-                    "id": f"{variant.schema_id}-{idx}",
-                    "name": field_name,
-                    "type": field_type.upper() if isinstance(field_type, str) else str(field_type),
-                    "description": (_get_field_value(field, "description") or "—")[:60],
-                    "required": "✓" if _get_field_value(field, "required") else "—",
-                    "sample": _format_sample_value(_get_field_value(field, "sample_value"))[:40],
-                })
+                field_type = _get_field_value(field, "type") or "string"
 
-            with ui.element("div").classes("w-full overflow-x-auto"):
-                table = ui.table(
-                    columns=field_columns,
-                    rows=rows,
-                    row_key="id",
-                ).classes("w-full schema-fields-table").style("width: 100%; min-width: 100%;")
-                table.props(
-                    "flat dense bordered separator=cell hide-bottom "
-                    "no-data-label='No fields'"
+                if field_type == "array":
+                    # Render array-of-objects (table data)
+                    _render_array_field(variant.schema_id, idx, field)
+                else:
+                    # Render simple field
+                    _render_simple_field(variant.schema_id, idx, field)
+
+
+def _render_simple_field(schema_id: str, idx: int, field: Any) -> None:
+    """Render a simple (non-array) field."""
+    field_name = _get_field_value(field, "name") or f"field_{idx + 1}"
+    field_type = _get_field_value(field, "type") or "string"
+    field_title = _get_field_value(field, "title") or field_name
+    description = _get_field_value(field, "description") or "—"
+    required = _get_field_value(field, "required")
+    sample = _get_field_value(field, "sample_value")
+
+    with ui.element("div").classes("px-3 py-2 border-b border-slate-800"):
+        with ui.row().classes("items-center gap-4"):
+            ui.label(field_title).classes("text-sm font-medium text-slate-200 w-32")
+            ui.label(field_type.upper()).classes("text-xs text-sky-400 w-16")
+            ui.label(description[:50]).classes("text-xs text-slate-400 flex-1")
+            if required:
+                ui.label("Required").classes("text-[10px] text-amber-400")
+            if sample is not None:
+                ui.label(f"Sample: {_format_sample_value(sample)[:30]}").classes(
+                    "text-[10px] text-slate-500"
+                )
+
+
+def _render_array_field(schema_id: str, idx: int, field: Any) -> None:
+    """Render an array-of-objects field with its data table."""
+    field_name = _get_field_value(field, "name") or f"table_{idx + 1}"
+    field_title = _get_field_value(field, "title") or field_name
+    row_count = _get_field_value(field, "row_count") or 0
+    items = _get_field_value(field, "items") or {}
+
+    # Handle both dict and SchemaField for items
+    if hasattr(items, "properties"):
+        properties = items.properties or []
+    else:
+        properties = _get_field_value(items, "properties") or []
+
+    # Get full data or sample data
+    full_data = _get_field_value(field, "full_data") or []
+    sample_data = _get_field_value(field, "sample_value") or []
+    data_rows = full_data if full_data else sample_data
+
+    with ui.element("div").classes("px-3 py-2"):
+        # Table header
+        with ui.row().classes("items-center gap-2 mb-2"):
+            ui.icon("table_chart").classes("text-emerald-400")
+            ui.label(field_title).classes("text-sm font-semibold text-slate-100")
+            ui.label(f"({row_count} rows, {len(properties)} columns)").classes(
+                "text-xs text-slate-400"
+            )
+
+        if not properties:
+            ui.label("No column definitions").classes("text-xs text-slate-500")
+            return
+
+        # Build dynamic columns from properties
+        columns: List[dict] = []
+        for prop in properties:
+            prop_name = _get_field_value(prop, "name") or "col"
+            prop_title = _get_field_value(prop, "title") or prop_name
+            columns.append({
+                "name": prop_name,
+                "label": prop_title,
+                "field": prop_name,
+                "align": "left",
+            })
+
+        # Build rows from data
+        table_rows: List[dict] = []
+        for row_idx, row_data in enumerate(data_rows):
+            if not isinstance(row_data, dict):
+                continue
+            row = {"id": f"{schema_id}-{idx}-{row_idx}"}
+            for prop in properties:
+                prop_name = _get_field_value(prop, "name") or "col"
+                value = row_data.get(prop_name, "—")
+                row[prop_name] = _stringify_value(value) if value is not None else "—"
+            table_rows.append(row)
+
+        if not table_rows:
+            ui.label("No data rows").classes("text-xs text-slate-500")
+            return
+
+        # Render data table
+        with ui.element("div").classes("w-full overflow-x-auto"):
+            table = ui.table(
+                columns=columns,
+                rows=table_rows,
+                row_key="id",
+            ).classes("w-full schema-data-table").style("width: 100%; min-width: 100%;")
+            table.props(
+                "flat dense bordered separator=cell hide-bottom "
+                "no-data-label='No data' virtual-scroll"
+            )
+
+            # Show row count info
+            if len(table_rows) < row_count:
+                ui.label(f"Showing {len(table_rows)} of {row_count} rows").classes(
+                    "text-[10px] text-slate-500 mt-1"
                 )

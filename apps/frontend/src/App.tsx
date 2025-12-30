@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useUploadDocuments } from "./features/uploads/useUploadDocuments";
 import { ProgressTimeline } from "./features/progress/ProgressTimeline";
 import { RecentActivitySidebar } from "./features/progress/RecentActivitySidebar";
+import { PromptEditorPanel } from "./features/prompts/PromptEditorPanel";
 import { SchemaPanel } from "./features/schemas/SchemaPanel";
 import { ServerDocsSidebar } from "./features/serverDocs/ServerDocsSidebar";
 import { DocumentSummariesPanel } from "./features/documents/DocumentSummariesPanel";
@@ -64,6 +65,7 @@ export const App = () => {
             <DocumentSummariesPanel batchId={batchId} className="min-h-0" />
             <ProgressTimeline batchId={batchId} uploads={uploads} className="min-h-0" />
             <SchemaPanel batchId={batchId} />
+            <PromptEditorPanel />
           </div>
           <RecentActivitySidebar batchId={batchId} className="lg:self-start" />
         </div>

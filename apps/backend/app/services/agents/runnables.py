@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from langchain_core.runnables import Runnable, RunnableLambda
 
 from ..llm import JSONCompletionClient, LLMClientError, LLMResponseFormatError
-from .prompts import SUMMARY_SYSTEM_PROMPT, TABLE_NORMALIZER_SYSTEM_PROMPT
+from .prompts import get_summary_prompt, get_table_normalizer_prompt
 
 
 RetryableExceptions = (
@@ -42,12 +42,15 @@ def build_summary_runnable(client: Optional[JSONCompletionClient]) -> Optional[R
         return None
 
     serialize = RunnableLambda(_serialize_payload)
-    invoke = RunnableLambda(
-        lambda payload_json: client.generate_json(
-            system_prompt=SUMMARY_SYSTEM_PROMPT,
+
+    # Use dynamic prompt getter to support custom prompts from database
+    def invoke_with_dynamic_prompt(payload_json: str) -> Dict[str, Any]:
+        return client.generate_json(
+            system_prompt=get_summary_prompt(),
             user_prompt=payload_json,
         )
-    )
+
+    invoke = RunnableLambda(invoke_with_dynamic_prompt)
     validate = RunnableLambda(_ensure_dict)
 
     return _with_retry(serialize | invoke | validate)
@@ -60,12 +63,15 @@ def build_table_normalizer_runnable(
         return None
 
     serialize = RunnableLambda(_serialize_payload)
-    invoke = RunnableLambda(
-        lambda payload_json: client.generate_json(
-            system_prompt=TABLE_NORMALIZER_SYSTEM_PROMPT,
+
+    # Use dynamic prompt getter to support custom prompts from database
+    def invoke_with_dynamic_prompt(payload_json: str) -> Dict[str, Any]:
+        return client.generate_json(
+            system_prompt=get_table_normalizer_prompt(),
             user_prompt=payload_json,
         )
-    )
+
+    invoke = RunnableLambda(invoke_with_dynamic_prompt)
     validate = RunnableLambda(_ensure_dict)
 
     return _with_retry(serialize | invoke | validate)

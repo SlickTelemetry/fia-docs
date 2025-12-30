@@ -1,6 +1,16 @@
-from fastapi import APIRouter, Depends, UploadFile, status
+from datetime import datetime
 
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
+from sqlmodel import select
+
+from ..models.database import session_scope
+from ..models.entities import AgentPrompt, AgentPromptType
 from ..models.schemas import (
+    AgentPromptCreate,
+    AgentPromptDefaultsResponse,
+    AgentPromptListResponse,
+    AgentPromptResponse,
+    AgentPromptUpdate,
     BatchCreateResponse,
     DocumentAnalysisRequest,
     DocumentAnalysisResponse,
@@ -16,6 +26,11 @@ from ..models.schemas import (
     StagedDocumentListResponse,
     DocumentWorkflowStateResponse,
     ExtractionResultsResponse,
+)
+from ..services.agents.prompts import (
+    SUMMARY_SYSTEM_PROMPT,
+    TABLE_NORMALIZER_SYSTEM_PROMPT,
+    EXTRACTION_SYSTEM_PROMPT,
 )
 from ..services.orchestrator import OrchestratorService
 from ..core.dependencies import get_progress_manager
@@ -199,3 +214,283 @@ async def list_extraction_results(
 ) -> ExtractionResultsResponse:
     """Return stored extraction outputs for a batch."""
     return await orchestrator.list_extraction_results(batch_id=batch_id)
+
+
+# =============================================================================
+# Agent Prompt Endpoints
+# =============================================================================
+
+DEFAULT_PROMPTS = {
+    "summary": SUMMARY_SYSTEM_PROMPT,
+    "table_normalizer": TABLE_NORMALIZER_SYSTEM_PROMPT,
+    "extraction": EXTRACTION_SYSTEM_PROMPT,
+}
+
+
+@api_router.get(
+    "/prompts",
+    response_model=AgentPromptListResponse,
+)
+async def list_agent_prompts() -> AgentPromptListResponse:
+    """List all custom agent prompts."""
+    with session_scope() as session:
+        prompts = session.exec(select(AgentPrompt)).all()
+        return AgentPromptListResponse(
+            prompts=[
+                AgentPromptResponse(
+                    id=p.id,
+                    prompt_type=p.prompt_type.value,
+                    name=p.name,
+                    description=p.description,
+                    prompt_text=p.prompt_text,
+                    is_active=p.is_active,
+                    version=p.version,
+                    created_at=p.created_at,
+                    updated_at=p.updated_at,
+                )
+                for p in prompts
+            ]
+        )
+
+
+@api_router.get(
+    "/prompts/defaults",
+    response_model=AgentPromptDefaultsResponse,
+)
+async def get_default_prompts() -> AgentPromptDefaultsResponse:
+    """Get the default (code-defined) prompts for reference."""
+    return AgentPromptDefaultsResponse(defaults=DEFAULT_PROMPTS)
+
+
+@api_router.get(
+    "/prompts/{prompt_type}",
+    response_model=AgentPromptResponse,
+)
+async def get_agent_prompt(prompt_type: str) -> AgentPromptResponse:
+    """Get a specific agent prompt by type."""
+    try:
+        prompt_type_enum = AgentPromptType(prompt_type)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid prompt type: {prompt_type}. Valid types: {[t.value for t in AgentPromptType]}",
+        )
+
+    with session_scope() as session:
+        prompt = session.exec(
+            select(AgentPrompt).where(AgentPrompt.prompt_type == prompt_type_enum)
+        ).first()
+
+        if not prompt:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No custom prompt found for type: {prompt_type}",
+            )
+
+        return AgentPromptResponse(
+            id=prompt.id,
+            prompt_type=prompt.prompt_type.value,
+            name=prompt.name,
+            description=prompt.description,
+            prompt_text=prompt.prompt_text,
+            is_active=prompt.is_active,
+            version=prompt.version,
+            created_at=prompt.created_at,
+            updated_at=prompt.updated_at,
+        )
+
+
+@api_router.post(
+    "/prompts",
+    response_model=AgentPromptResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_agent_prompt(payload: AgentPromptCreate) -> AgentPromptResponse:
+    """Create or replace a custom agent prompt."""
+    try:
+        prompt_type_enum = AgentPromptType(payload.prompt_type)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid prompt type: {payload.prompt_type}. Valid types: {[t.value for t in AgentPromptType]}",
+        )
+
+    with session_scope() as session:
+        # Check if prompt already exists for this type
+        existing = session.exec(
+            select(AgentPrompt).where(AgentPrompt.prompt_type == prompt_type_enum)
+        ).first()
+
+        if existing:
+            # Update existing prompt and increment version
+            existing.name = payload.name
+            existing.description = payload.description
+            existing.prompt_text = payload.prompt_text
+            existing.is_active = payload.is_active
+            existing.version += 1
+            existing.updated_at = datetime.utcnow()
+            session.add(existing)
+            session.flush()
+            prompt = existing
+        else:
+            # Create new prompt
+            prompt = AgentPrompt(
+                prompt_type=prompt_type_enum,
+                name=payload.name,
+                description=payload.description,
+                prompt_text=payload.prompt_text,
+                is_active=payload.is_active,
+            )
+            session.add(prompt)
+            session.flush()
+
+        return AgentPromptResponse(
+            id=prompt.id,
+            prompt_type=prompt.prompt_type.value,
+            name=prompt.name,
+            description=prompt.description,
+            prompt_text=prompt.prompt_text,
+            is_active=prompt.is_active,
+            version=prompt.version,
+            created_at=prompt.created_at,
+            updated_at=prompt.updated_at,
+        )
+
+
+@api_router.patch(
+    "/prompts/{prompt_type}",
+    response_model=AgentPromptResponse,
+)
+async def update_agent_prompt(
+    prompt_type: str,
+    payload: AgentPromptUpdate,
+) -> AgentPromptResponse:
+    """Update an existing agent prompt."""
+    try:
+        prompt_type_enum = AgentPromptType(prompt_type)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid prompt type: {prompt_type}",
+        )
+
+    with session_scope() as session:
+        prompt = session.exec(
+            select(AgentPrompt).where(AgentPrompt.prompt_type == prompt_type_enum)
+        ).first()
+
+        if not prompt:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No custom prompt found for type: {prompt_type}",
+            )
+
+        # Update fields that were provided
+        if payload.name is not None:
+            prompt.name = payload.name
+        if payload.description is not None:
+            prompt.description = payload.description
+        if payload.prompt_text is not None:
+            prompt.prompt_text = payload.prompt_text
+            prompt.version += 1  # Increment version on text change
+        if payload.is_active is not None:
+            prompt.is_active = payload.is_active
+
+        prompt.updated_at = datetime.utcnow()
+        session.add(prompt)
+        session.flush()
+
+        return AgentPromptResponse(
+            id=prompt.id,
+            prompt_type=prompt.prompt_type.value,
+            name=prompt.name,
+            description=prompt.description,
+            prompt_text=prompt.prompt_text,
+            is_active=prompt.is_active,
+            version=prompt.version,
+            created_at=prompt.created_at,
+            updated_at=prompt.updated_at,
+        )
+
+
+@api_router.delete(
+    "/prompts/{prompt_type}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_agent_prompt(prompt_type: str) -> None:
+    """Delete a custom prompt, reverting to the default."""
+    try:
+        prompt_type_enum = AgentPromptType(prompt_type)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid prompt type: {prompt_type}",
+        )
+
+    with session_scope() as session:
+        prompt = session.exec(
+            select(AgentPrompt).where(AgentPrompt.prompt_type == prompt_type_enum)
+        ).first()
+
+        if not prompt:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No custom prompt found for type: {prompt_type}",
+            )
+
+        session.delete(prompt)
+
+
+@api_router.post(
+    "/prompts/{prompt_type}/reset",
+    response_model=AgentPromptResponse,
+)
+async def reset_prompt_to_default(prompt_type: str) -> AgentPromptResponse:
+    """Reset a prompt to its default value (creates/updates with default text)."""
+    try:
+        prompt_type_enum = AgentPromptType(prompt_type)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid prompt type: {prompt_type}",
+        )
+
+    default_text = DEFAULT_PROMPTS.get(prompt_type)
+    if not default_text:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No default prompt found for type: {prompt_type}",
+        )
+
+    with session_scope() as session:
+        prompt = session.exec(
+            select(AgentPrompt).where(AgentPrompt.prompt_type == prompt_type_enum)
+        ).first()
+
+        if prompt:
+            prompt.prompt_text = default_text
+            prompt.version += 1
+            prompt.updated_at = datetime.utcnow()
+        else:
+            prompt = AgentPrompt(
+                prompt_type=prompt_type_enum,
+                name=f"Default {prompt_type.replace('_', ' ').title()} Prompt",
+                description=f"Default prompt for {prompt_type} agent",
+                prompt_text=default_text,
+                is_active=True,
+            )
+            session.add(prompt)
+
+        session.flush()
+
+        return AgentPromptResponse(
+            id=prompt.id,
+            prompt_type=prompt.prompt_type.value,
+            name=prompt.name,
+            description=prompt.description,
+            prompt_text=prompt.prompt_text,
+            is_active=prompt.is_active,
+            version=prompt.version,
+            created_at=prompt.created_at,
+            updated_at=prompt.updated_at,
+        )

@@ -78,6 +78,9 @@ class SchemaField(BaseModel):
     properties: Optional[List["SchemaField"]] = None
     source_section: Optional[str] = None
     regex: Optional[str] = None
+    # Array/table specific fields
+    row_count: Optional[int] = None
+    full_data: Optional[List[Any]] = None
 
 
 class SchemaVariant(BaseModel):
@@ -213,3 +216,54 @@ class ServerDocumentTreeResponse(BaseModel):
 
 ServerDocumentNode.model_rebuild()
 SchemaField.model_rebuild()
+
+
+# =============================================================================
+# Agent Prompt Schemas
+# =============================================================================
+
+
+class AgentPromptBase(BaseModel):
+    """Base schema for agent prompts."""
+    name: str = Field(..., description="Display name for the prompt")
+    description: Optional[str] = Field(None, description="Description of what this prompt does")
+    prompt_text: str = Field(..., description="The actual prompt text sent to the LLM")
+    is_active: bool = Field(True, description="Whether this prompt is currently active")
+
+
+class AgentPromptCreate(AgentPromptBase):
+    """Schema for creating a new agent prompt."""
+    prompt_type: str = Field(..., description="Type of prompt: summary, table_normalizer, extraction")
+
+
+class AgentPromptUpdate(BaseModel):
+    """Schema for updating an existing agent prompt."""
+    name: Optional[str] = None
+    description: Optional[str] = None
+    prompt_text: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class AgentPromptResponse(AgentPromptBase):
+    """Schema for agent prompt responses."""
+    id: str
+    prompt_type: str
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class AgentPromptListResponse(BaseModel):
+    """Response containing list of agent prompts."""
+    prompts: List[AgentPromptResponse]
+
+
+class AgentPromptDefaultsResponse(BaseModel):
+    """Response containing default prompts (from code)."""
+    defaults: Dict[str, str] = Field(
+        ...,
+        description="Map of prompt_type to default prompt text"
+    )
