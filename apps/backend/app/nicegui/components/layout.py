@@ -6,6 +6,7 @@ from ..backend import backend_client
 from ..state import BatchSessionState
 from ..tasks import ProgressSubscription
 from .documents import render_documents_panel
+from .extraction_config import render_extraction_config
 from .progress import render_progress_panel
 from .prompt_editor import render_prompt_editor
 from .recent_activity import render_recent_activity
@@ -45,6 +46,14 @@ def register_page():
                     icon="tune",
                 ).classes("w-full bg-slate-900/40 border border-slate-800 rounded"):
                     render_prompt_editor()
+
+            # Extraction settings - full width
+            with ui.column().classes("w-full px-6 pt-4"):
+                with ui.expansion(
+                    "Extraction Settings",
+                    icon="settings",
+                ).classes("w-full bg-slate-900/40 border border-slate-800 rounded"):
+                    render_extraction_config(state, ensure_batch_id)
 
             # Document summaries - full width
             with ui.column().classes("w-full px-6 pt-4"):

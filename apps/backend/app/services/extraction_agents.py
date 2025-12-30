@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from structlog import get_logger
 
+from ..models.entities import ExtractionMode
 from .extraction_loader import DocumentExtractionDTO, NormalizedTableDTO
 from .llm import JSONCompletionClient, LLMClientError, LLMResponseFormatError
 from .agents.prompts import EXTRACTION_SYSTEM_PROMPT
@@ -160,7 +161,22 @@ class ExtractionAgentService:
         *,
         schema_definition: Dict[str, Any],
         document: DocumentExtractionDTO,
+        extraction_mode: ExtractionMode = ExtractionMode.HYBRID,
     ) -> AgentExtractionOutcome:
+        """Extract data from document using specified extraction mode.
+
+        Args:
+            schema_definition: Schema defining fields to extract
+            document: Document data including normalized tables
+            extraction_mode: Extraction strategy to use:
+                - HEURISTIC: Fast column-matching only, no LLM
+                - LLM_ONLY: Always use LLM for extraction
+                - HYBRID: Heuristic first, LLM fallback if low confidence
+                - SCHEMA_AWARE: Use predefined FIA schema definitions
+
+        Returns:
+            AgentExtractionOutcome with extracted records and metadata
+        """
         fields = self._prepare_fields(schema_definition)
         if not fields:
             return AgentExtractionOutcome(
@@ -171,7 +187,7 @@ class ExtractionAgentService:
                 strategy="empty_schema",
                 confidence=0.0,
                 notes="Schema definition did not include any fields.",
-                metrics={"field_count": 0},
+                metrics={"field_count": 0, "extraction_mode": extraction_mode.value},
             )
 
         tables = list(document.normalized_tables)
@@ -184,17 +200,108 @@ class ExtractionAgentService:
                 strategy="no_tables",
                 confidence=0.0,
                 notes="No normalized tables available for this document.",
-                metrics={"field_count": len(fields)},
+                metrics={"field_count": len(fields), "extraction_mode": extraction_mode.value},
             )
 
         matches = [self._score_table(table, fields) for table in tables]
         best_match = self._select_best_match(matches)
 
+        # Mode-specific extraction logic
+        if extraction_mode == ExtractionMode.HEURISTIC:
+            # Heuristic only - no LLM refinement
+            outcome = self._project_from_match(
+                best_match=best_match,
+                matches=matches,
+                fields=fields,
+            )
+            outcome.strategy = f"heuristic_{outcome.strategy}"
+            outcome.metrics["extraction_mode"] = extraction_mode.value
+            return outcome
+
+        if extraction_mode == ExtractionMode.LLM_ONLY:
+            # LLM only - skip heuristic projection, go straight to LLM
+            if not self._llm_runner:
+                logger.warning(
+                    "LLM_ONLY mode requested but no LLM runner available; "
+                    "falling back to heuristic extraction",
+                    document_id=document.document_id,
+                )
+                outcome = self._project_from_match(
+                    best_match=best_match,
+                    matches=matches,
+                    fields=fields,
+                )
+                outcome.strategy = "llm_only_fallback_heuristic"
+                outcome.metrics["extraction_mode"] = extraction_mode.value
+                outcome.notes = "LLM extraction requested but unavailable; used heuristic fallback."
+                return outcome
+
+            # Create minimal heuristic outcome for LLM context
+            heuristic_outcome = self._project_from_match(
+                best_match=best_match,
+                matches=matches,
+                fields=fields,
+            )
+
+            refined = self._refine_with_llm(
+                schema_definition=schema_definition,
+                document=document,
+                fields=fields,
+                heuristic_outcome=heuristic_outcome,
+                matches=matches,
+            )
+            if refined:
+                refined.strategy = "llm_only"
+                refined.metrics["extraction_mode"] = extraction_mode.value
+                return refined
+
+            # LLM failed, return heuristic with warning
+            heuristic_outcome.strategy = "llm_only_fallback_heuristic"
+            heuristic_outcome.metrics["extraction_mode"] = extraction_mode.value
+            heuristic_outcome.notes = "LLM extraction failed; used heuristic fallback."
+            return heuristic_outcome
+
+        if extraction_mode == ExtractionMode.SCHEMA_AWARE:
+            # Schema-aware mode - for now, uses hybrid with schema hints
+            # Future: load FIA schemas and match document type first
+            logger.info(
+                "Schema-aware extraction mode; using hybrid with schema context",
+                document_id=document.document_id,
+            )
+            # Fall through to hybrid behavior with schema context note
+            heuristic_outcome = self._project_from_match(
+                best_match=best_match,
+                matches=matches,
+                fields=fields,
+            )
+            heuristic_outcome.metrics["extraction_mode"] = extraction_mode.value
+
+            if not self._llm_runner:
+                heuristic_outcome.strategy = f"schema_aware_{heuristic_outcome.strategy}"
+                return heuristic_outcome
+
+            refined = self._refine_with_llm(
+                schema_definition=schema_definition,
+                document=document,
+                fields=fields,
+                heuristic_outcome=heuristic_outcome,
+                matches=matches,
+            )
+            if refined:
+                refined.strategy = "schema_aware_llm"
+                refined.metrics["extraction_mode"] = extraction_mode.value
+                return refined
+
+            heuristic_outcome.strategy = f"schema_aware_{heuristic_outcome.strategy}"
+            return heuristic_outcome
+
+        # Default: HYBRID mode - heuristic first, LLM fallback
         heuristic_outcome = self._project_from_match(
             best_match=best_match,
             matches=matches,
             fields=fields,
         )
+        heuristic_outcome.metrics["extraction_mode"] = extraction_mode.value
 
         if not self._llm_runner:
             return heuristic_outcome

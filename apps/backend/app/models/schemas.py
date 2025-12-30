@@ -267,3 +267,39 @@ class AgentPromptDefaultsResponse(BaseModel):
         ...,
         description="Map of prompt_type to default prompt text"
     )
+
+
+# =============================================================================
+# Extraction Config Schemas
+# =============================================================================
+
+
+EXTRACTION_MODE_DESCRIPTIONS = {
+    "heuristic": "Fast column-matching only, no LLM. Best for quick processing with known table formats.",
+    "llm_only": "Always use LLM for extraction. Maximum accuracy but slower, best for complex documents.",
+    "hybrid": "Heuristic first, LLM fallback if low confidence. Balanced approach (default).",
+    "schema_aware": "Use predefined FIA schema definitions. Best for FIA documents with known structures.",
+}
+
+
+class ExtractionConfigResponse(BaseModel):
+    """Response containing extraction configuration for a batch."""
+    batch_id: str
+    extraction_mode: str = Field(..., description="Current extraction mode")
+    extraction_mode_description: str = Field(..., description="Description of the extraction mode")
+    available_modes: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description="List of available extraction modes with descriptions"
+    )
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ExtractionConfigUpdate(BaseModel):
+    """Schema for updating extraction configuration."""
+    extraction_mode: str = Field(
+        ...,
+        description="Extraction mode: heuristic, llm_only, hybrid, or schema_aware"
+    )

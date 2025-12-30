@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 from sqlmodel import select
 
 from ..models.database import session_scope
-from ..models.entities import AgentPrompt, AgentPromptType
+from ..models.entities import AgentPrompt, AgentPromptType, Batch, ExtractionMode
 from ..models.schemas import (
     AgentPromptCreate,
     AgentPromptDefaultsResponse,
@@ -17,6 +17,9 @@ from ..models.schemas import (
     DocumentIngestResponse,
     DocumentSummary,
     DocumentSummaryListResponse,
+    ExtractionConfigResponse,
+    ExtractionConfigUpdate,
+    EXTRACTION_MODE_DESCRIPTIONS,
     ProgressEvent,
     ServerDocumentRequest,
     ServerDocumentTreeResponse,
@@ -493,4 +496,81 @@ async def reset_prompt_to_default(prompt_type: str) -> AgentPromptResponse:
             version=prompt.version,
             created_at=prompt.created_at,
             updated_at=prompt.updated_at,
+        )
+
+
+# =============================================================================
+# Extraction Config Endpoints
+# =============================================================================
+
+
+def _build_available_modes() -> list[dict[str, str]]:
+    """Build list of available extraction modes with descriptions."""
+    return [
+        {"mode": mode.value, "description": EXTRACTION_MODE_DESCRIPTIONS[mode.value]}
+        for mode in ExtractionMode
+    ]
+
+
+@api_router.get(
+    "/batches/{batch_id}/extraction/config",
+    response_model=ExtractionConfigResponse,
+)
+async def get_extraction_config(batch_id: str) -> ExtractionConfigResponse:
+    """Get the extraction configuration for a batch."""
+    with session_scope() as session:
+        batch = session.exec(select(Batch).where(Batch.id == batch_id)).first()
+        if not batch:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Batch not found: {batch_id}",
+            )
+
+        mode_value = batch.extraction_mode.value if batch.extraction_mode else ExtractionMode.HYBRID.value
+        return ExtractionConfigResponse(
+            batch_id=batch.id,
+            extraction_mode=mode_value,
+            extraction_mode_description=EXTRACTION_MODE_DESCRIPTIONS.get(mode_value, ""),
+            available_modes=_build_available_modes(),
+            updated_at=batch.updated_at,
+        )
+
+
+@api_router.patch(
+    "/batches/{batch_id}/extraction/config",
+    response_model=ExtractionConfigResponse,
+)
+async def update_extraction_config(
+    batch_id: str,
+    payload: ExtractionConfigUpdate,
+) -> ExtractionConfigResponse:
+    """Update the extraction configuration for a batch."""
+    try:
+        mode_enum = ExtractionMode(payload.extraction_mode)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid extraction mode: {payload.extraction_mode}. "
+                   f"Valid modes: {[m.value for m in ExtractionMode]}",
+        )
+
+    with session_scope() as session:
+        batch = session.exec(select(Batch).where(Batch.id == batch_id)).first()
+        if not batch:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Batch not found: {batch_id}",
+            )
+
+        batch.extraction_mode = mode_enum
+        batch.updated_at = datetime.utcnow()
+        session.add(batch)
+        session.flush()
+
+        return ExtractionConfigResponse(
+            batch_id=batch.id,
+            extraction_mode=batch.extraction_mode.value,
+            extraction_mode_description=EXTRACTION_MODE_DESCRIPTIONS.get(batch.extraction_mode.value, ""),
+            available_modes=_build_available_modes(),
+            updated_at=batch.updated_at,
         )

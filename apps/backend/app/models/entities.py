@@ -21,6 +21,14 @@ class BatchStatus(str, Enum):
     FAILED = "failed"
 
 
+class ExtractionMode(str, Enum):
+    """Extraction modes for document processing."""
+    HEURISTIC = "heuristic"       # Fast column-matching only, no LLM
+    LLM_ONLY = "llm_only"         # Always use LLM for extraction
+    HYBRID = "hybrid"             # Heuristic first, LLM fallback if low confidence
+    SCHEMA_AWARE = "schema_aware" # Use predefined FIA schema definitions
+
+
 class DocumentStatus(str, Enum):
     QUEUED = "queued"
     SUMMARIZING = "summarizing"
@@ -51,6 +59,19 @@ class Batch(SQLModel, table=True):
 
     id: str = Field(default_factory=generate_id, primary_key=True, index=True)
     status: BatchStatus = Field(default=BatchStatus.PENDING, nullable=False)
+    extraction_mode: ExtractionMode = Field(
+        default=ExtractionMode.HYBRID,
+        sa_column=Column(
+            SAEnum(
+                ExtractionMode,
+                name="extractionmode",
+                native_enum=True,
+                values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            ),
+            nullable=False,
+            server_default=ExtractionMode.HYBRID.value,
+        ),
+    )
     created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
     updated_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
 
@@ -292,6 +313,7 @@ __all__ = [
     "DocumentSchemaSnapshot",
     "ExtractionJob",
     "ExtractionJobStatus",
+    "ExtractionMode",
     "NormalizedTableOutput",
     "SchemaProposal",
     "StructuralMap",

@@ -20,6 +20,7 @@ from ..models.entities import (
     DocumentStatus,
     ExtractionJob,
     ExtractionJobStatus,
+    ExtractionMode,
     StructuralMap,
     SchemaProposal,
 )
@@ -594,6 +595,13 @@ def extraction_task(batch_id: str, schema_ids: list[str], extraction_job_id: str
         normalized_table_count=total_tables,
         schema_count=len(artifacts.schemas),
     )
+    # Get batch extraction mode
+    extraction_mode = ExtractionMode.HYBRID
+    with session_scope() as session:
+        batch = session.get(Batch, batch_id)
+        if batch and batch.extraction_mode:
+            extraction_mode = batch.extraction_mode
+
     with session_scope() as session:
         job = session.get(ExtractionJob, extraction_job_id)
         if job is None:
@@ -611,8 +619,8 @@ def extraction_task(batch_id: str, schema_ids: list[str], extraction_job_id: str
             "extraction",
             status="processing",
             progress=10,
-            message="Extraction job running",
-            payload={"schema_ids": schema_ids},
+            message=f"Extraction job running (mode: {extraction_mode.value})",
+            payload={"schema_ids": schema_ids, "extraction_mode": extraction_mode.value},
         )
 
     def _estimate_total_pairs() -> int:
@@ -679,7 +687,11 @@ def extraction_task(batch_id: str, schema_ids: list[str], extraction_job_id: str
             payload=payload,
         )
 
-    extraction_results = run_extraction_agents(artifacts, on_result=_handle_result)
+    extraction_results = run_extraction_agents(
+        artifacts,
+        extraction_mode=extraction_mode,
+        on_result=_handle_result,
+    )
     outputs_created = store_extraction_outputs(extraction_job_id, extraction_results)
 
     with session_scope() as session:
@@ -708,6 +720,7 @@ def extraction_task(batch_id: str, schema_ids: list[str], extraction_job_id: str
     )
     final_payload = {
         "schema_ids": schema_ids,
+        "extraction_mode": extraction_mode.value,
         "documents": len(artifacts.documents),
         "documents_processed": len(documents_seen),
         "normalized_tables": total_tables,

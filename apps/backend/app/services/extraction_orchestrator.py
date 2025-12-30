@@ -8,7 +8,7 @@ from sqlmodel import select
 
 from ..core.dependencies import get_llm_client
 from ..models.database import session_scope
-from ..models.entities import AgentOutput
+from ..models.entities import AgentOutput, ExtractionMode
 from .extraction_agents import ExtractionAgentService
 from .extraction_loader import ExtractionArtifacts, DocumentExtractionDTO
 
@@ -44,8 +44,19 @@ ProgressCallback = Callable[[ExtractionResult, Dict[str, Any]], None]
 def run_extraction_agents(
     artifacts: ExtractionArtifacts,
     *,
+    extraction_mode: ExtractionMode = ExtractionMode.HYBRID,
     on_result: Optional[ProgressCallback] = None,
 ) -> List[ExtractionResult]:
+    """Run extraction agents on documents using the specified extraction mode.
+
+    Args:
+        artifacts: Collection of documents and schemas to process
+        extraction_mode: Extraction strategy to use (default: HYBRID)
+        on_result: Optional callback for progress updates
+
+    Returns:
+        List of extraction results
+    """
     results: List[ExtractionResult] = []
     llm_client = get_llm_client()
     agent_service = ExtractionAgentService(llm_client)
@@ -68,6 +79,7 @@ def run_extraction_agents(
             outcome = agent_service.extract(
                 schema_definition=definition,
                 document=document,
+                extraction_mode=extraction_mode,
             )
 
             payload: Dict[str, Any] = {
