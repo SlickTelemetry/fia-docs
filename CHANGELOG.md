@@ -46,3 +46,9 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Wired schema validation into composed FIA extraction via `FIASchemaRegistry.validate_extraction(...)`.
 - Added `validation` payload support in extraction outcomes for schema-aware responses.
 - Added metrics for validation status, coverage, and error/warning counts.
+
+### 11:25 PST
+- Added `DocumentClassification` SQLModel entity for persisted classification metadata.
+- Added Alembic migration `0006_schema_aware_metadata.py`:
+  - creates `document_classifications` table
+  - adds missing `batches.extraction_mode` column and enum type

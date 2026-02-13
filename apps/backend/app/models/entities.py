@@ -168,6 +168,28 @@ class AgentOutput(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
 
 
+class DocumentClassification(SQLModel, table=True):
+    __tablename__ = "document_classifications"
+
+    id: str = Field(default_factory=generate_id, primary_key=True)
+    extraction_job_id: str = Field(foreign_key="extraction_jobs.id", index=True, nullable=False)
+    document_id: str = Field(foreign_key="documents.id", index=True, nullable=False)
+    document_type: str = Field(..., nullable=False)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    classification_method: str = Field(..., nullable=False)
+    matched_pattern: Optional[str] = Field(default=None, nullable=True)
+    matched_indicators: Optional[list[str]] = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
+    schemas_applied: Optional[list[str]] = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
+    created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
+    updated_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
+
+
 class WorkflowRun(SQLModel, table=True):
     __tablename__ = "workflow_runs"
 
