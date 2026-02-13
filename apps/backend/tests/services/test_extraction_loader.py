@@ -14,6 +14,7 @@ from app.models.entities import (
     DocumentSchemaSnapshot,
     NormalizedTableOutput,
     SchemaProposal,
+    StructuralMap,
     WorkflowRun,
 )
 from app.services.extraction_loader import load_extraction_artifacts
@@ -76,6 +77,12 @@ def test_load_extraction_artifacts_returns_tables_and_schemas() -> None:
             schemas=[{"title": "Orders", "fields": [{"name": "order_id"}]}],
         )
         session.add(snapshot)
+        session.add(
+            StructuralMap(
+                document_id=document.id,
+                sections={"preview": "This is ingestion-derived preview text for classification."},
+            )
+        )
 
         proposal = SchemaProposal(
             batch_id=batch.id,
@@ -97,3 +104,4 @@ def test_load_extraction_artifacts_returns_tables_and_schemas() -> None:
     assert table.table_name == "Orders"
     assert table.records[0]["order_id"] == "A-1"
     assert document_payload.schema_snapshot and document_payload.schema_snapshot[0]["title"] == "Orders"
+    assert document_payload.content_preview == "This is ingestion-derived preview text for classification."

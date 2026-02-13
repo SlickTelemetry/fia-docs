@@ -25,3 +25,8 @@ Tracks incremental implementation work for FIA schema-aware extraction.
   - Prefer ingestion-derived text preview from `StructuralMap.sections.preview`.
   - Fall back to workflow summary preview/state.
   - Fall back to stored document summary text.
+
+### 11:09 PST
+- Extended `DocumentExtractionDTO` with `content_preview`.
+- Implemented loader-side preview selection in `load_extraction_artifacts(...)` using the confirmed source hierarchy.
+- Added extraction loader test coverage for structural-map based preview propagation.
