@@ -18,6 +18,7 @@ apps/backend/.env
 # Editor
 .DS_Store
 *.log
+apps/frontend/
 
 # Alembic
 apps/backend/alembic/versions/*.pyc
