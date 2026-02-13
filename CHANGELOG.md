@@ -35,3 +35,9 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Plumbed `content_preview` from extraction orchestrator into `ExtractionAgentService.extract(...)`.
 - Updated schema-aware classification to prioritize propagated preview over table-derived fallback.
 - Added test assertion that schema-aware LLM classification receives the propagated preview context.
+
+### 11:16 PST
+- Implemented composed FIA schema-aware extraction path that produces `header/content/signatures`.
+- Added explicit hybrid fallback path for schema-aware mode when classification is `UNKNOWN`.
+- Added explicit hybrid fallback path for schema-aware mode when no LLM client is available.
+- Added unit coverage for schema-aware fallback behavior and composed payload extraction.

@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from structlog import get_logger
 
 from ..models.entities import ExtractionMode
-from ..models.fia_schemas import DocumentClassificationResult, FIADocumentType
+from ..models.fia_schemas import DocumentClassificationResult, FIADocumentType, FIASchema
 from .extraction_loader import DocumentExtractionDTO, NormalizedTableDTO
 from .fia_schemas import get_registry
 from .llm import JSONCompletionClient, LLMClientError, LLMResponseFormatError
@@ -19,6 +19,22 @@ logger = get_logger(__name__)
 TRUE_VALUES = {"true", "t", "yes", "y", "1", "on"}
 FALSE_VALUES = {"false", "f", "no", "n", "0", "off"}
 IDENT_CLEANER = re.compile(r"[^a-z0-9]+")
+
+FIA_SCHEMA_AWARE_SYSTEM_PROMPT = (
+    "You are an FIA Formula 1 structured extraction specialist.\n"
+    "Extract and return exactly one JSON object with keys:\n"
+    "{\n"
+    '  "header": { ... },\n'
+    '  "content": { ... },\n'
+    '  "signatures": [ { ... } ],\n'
+    '  "confidence": 0.0-1.0,\n'
+    '  "notes": "optional string",\n'
+    '  "source_tables": [ { "table_name": "string", "confidence": 0.0-1.0 } ],\n'
+    '  "metrics": { "optional_key": "optional_value" }\n'
+    "}\n"
+    "Use schema field names exactly. Use null for missing optional fields and [] for empty arrays.\n"
+    "Return valid JSON only."
+)
 
 
 def _normalize_identifier(value: str | None) -> str:
@@ -291,62 +307,117 @@ class ExtractionAgentService:
                 method=classification.method.value,
                 confidence=classification.confidence,
             )
-            heuristic_outcome = self._project_from_match(
-                best_match=best_match,
-                matches=matches,
-                fields=fields,
+            schema_metrics = self._schema_aware_metrics(
+                extraction_mode=extraction_mode,
+                classification=classification,
+                schema_ids=fia_schema_ids,
+                schema_prompt=schema_prompt,
             )
-            heuristic_outcome.metrics.update(
-                self._schema_aware_metrics(
-                    extraction_mode=extraction_mode,
-                    classification=classification,
-                    schema_ids=fia_schema_ids,
-                    schema_prompt=schema_prompt,
-                )
-            )
+
             if classification.document_type == FIADocumentType.UNKNOWN:
-                heuristic_outcome.notes = (
-                    "FIA classification unresolved; used generic schema projection fallback."
+                return self._run_hybrid_extraction(
+                    schema_definition=schema_definition,
+                    document=document,
+                    fields=fields,
+                    matches=matches,
+                    best_match=best_match,
+                    extraction_mode=extraction_mode,
+                    notes="FIA classification unresolved; used hybrid extraction fallback.",
+                    base_metrics={
+                        **schema_metrics,
+                        "schema_aware_fallback_reason": "classification_unknown",
+                    },
+                    extra_context={
+                        "fia_document_classification": classification.model_dump(mode="json"),
+                        "fia_schema_ids": fia_schema_ids,
+                        "fia_schema_prompt": schema_prompt,
+                    },
                 )
 
             if not self._llm_runner:
-                heuristic_outcome.strategy = f"schema_aware_{heuristic_outcome.strategy}"
-                return heuristic_outcome
+                return self._run_hybrid_extraction(
+                    schema_definition=schema_definition,
+                    document=document,
+                    fields=fields,
+                    matches=matches,
+                    best_match=best_match,
+                    extraction_mode=extraction_mode,
+                    notes="Schema-aware extraction requested but no LLM client available; used hybrid fallback.",
+                    base_metrics={
+                        **schema_metrics,
+                        "schema_aware_fallback_reason": "llm_unavailable",
+                    },
+                )
 
-            refined = self._refine_with_llm(
+            structured = self._extract_with_fia_schemas_llm(
+                document=document,
+                classification=classification,
+                schemas=fia_schemas,
+                schema_prompt=schema_prompt,
+                content_preview=classification_preview,
+                heuristic_matches=matches,
+                fields=fields,
+            )
+            if structured:
+                structured.strategy = "schema_aware_fia"
+                structured.metrics.update(schema_metrics)
+                return structured
+
+            return self._run_hybrid_extraction(
                 schema_definition=schema_definition,
                 document=document,
                 fields=fields,
-                heuristic_outcome=heuristic_outcome,
                 matches=matches,
+                best_match=best_match,
+                extraction_mode=extraction_mode,
+                notes="Schema-aware FIA extraction failed; used hybrid fallback.",
+                base_metrics={
+                    **schema_metrics,
+                    "schema_aware_fallback_reason": "schema_aware_llm_failed",
+                },
                 extra_context={
                     "fia_document_classification": classification.model_dump(mode="json"),
                     "fia_schema_ids": fia_schema_ids,
                     "fia_schema_prompt": schema_prompt,
                 },
             )
-            if refined:
-                refined.strategy = "schema_aware_llm"
-                refined.metrics.update(
-                    self._schema_aware_metrics(
-                        extraction_mode=extraction_mode,
-                        classification=classification,
-                        schema_ids=fia_schema_ids,
-                        schema_prompt=schema_prompt,
-                    )
-                )
-                return refined
-
-            heuristic_outcome.strategy = f"schema_aware_{heuristic_outcome.strategy}"
-            return heuristic_outcome
 
         # Default: HYBRID mode - heuristic first, LLM fallback
+        return self._run_hybrid_extraction(
+            schema_definition=schema_definition,
+            document=document,
+            fields=fields,
+            matches=matches,
+            best_match=best_match,
+            extraction_mode=extraction_mode,
+        )
+
+    # ------------------------------------------------------------------ Internals
+
+    def _run_hybrid_extraction(
+        self,
+        *,
+        schema_definition: Dict[str, Any],
+        document: DocumentExtractionDTO,
+        fields: List[Dict[str, Any]],
+        matches: List[TableMatch],
+        best_match: Optional[TableMatch],
+        extraction_mode: ExtractionMode,
+        notes: Optional[str] = None,
+        base_metrics: Optional[Dict[str, Any]] = None,
+        extra_context: Optional[Dict[str, Any]] = None,
+    ) -> AgentExtractionOutcome:
+        """Run the existing hybrid path with optional metadata overrides."""
         heuristic_outcome = self._project_from_match(
             best_match=best_match,
             matches=matches,
             fields=fields,
         )
         heuristic_outcome.metrics["extraction_mode"] = extraction_mode.value
+        if base_metrics:
+            heuristic_outcome.metrics.update(base_metrics)
+        if notes:
+            heuristic_outcome.notes = notes
 
         if not self._llm_runner:
             return heuristic_outcome
@@ -357,10 +428,103 @@ class ExtractionAgentService:
             fields=fields,
             heuristic_outcome=heuristic_outcome,
             matches=matches,
+            extra_context=extra_context,
         )
-        return refined or heuristic_outcome
+        if refined:
+            refined.metrics["extraction_mode"] = extraction_mode.value
+            if base_metrics:
+                refined.metrics.update(base_metrics)
+            if notes and not refined.notes:
+                refined.notes = notes
+            return refined
+        return heuristic_outcome
 
-    # ------------------------------------------------------------------ Internals
+    def _extract_with_fia_schemas_llm(
+        self,
+        *,
+        document: DocumentExtractionDTO,
+        classification: DocumentClassificationResult,
+        schemas: List[FIASchema],
+        schema_prompt: str,
+        content_preview: Optional[str],
+        heuristic_matches: List[TableMatch],
+        fields: List[Dict[str, Any]],
+    ) -> Optional[AgentExtractionOutcome]:
+        """Extract FIA-composed payload (header/content/signatures) using LLM."""
+        if not self._llm_runner:
+            return None
+
+        heuristic_outcome = self._project_from_match(
+            best_match=self._select_best_match(heuristic_matches),
+            matches=heuristic_matches,
+            fields=fields,
+        )
+        candidate_tables = self._candidate_tables_for_llm(heuristic_matches, heuristic_outcome)
+        payload = {
+            "document": {
+                "id": document.document_id,
+                "filename": document.filename,
+                "workflow_run_id": document.workflow_run_id,
+            },
+            "classification": classification.model_dump(mode="json"),
+            "content_preview": content_preview or "",
+            "schema_prompt": schema_prompt,
+            "schemas": [schema.model_dump(mode="json") for schema in schemas],
+            "normalized_tables": [table.to_preview_dict(record_limit=8) for table in candidate_tables],
+        }
+
+        try:
+            response = self._llm_runner.generate_json(
+                system_prompt=FIA_SCHEMA_AWARE_SYSTEM_PROMPT,
+                user_prompt=json.dumps(payload),
+            )
+        except (LLMClientError, LLMResponseFormatError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Schema-aware FIA extraction failed",
+                document_id=document.document_id,
+                error=str(exc),
+            )
+            return None
+
+        extracted = self._validate_fia_schema_llm_response(response)
+        if extracted is None:
+            return None
+
+        merged_source_tables = self._merge_source_tables(
+            heuristic_outcome.source_tables,
+            extracted.get("source_tables"),
+        )
+        merged_metrics = self._merge_metrics(
+            heuristic_outcome.metrics,
+            extracted.get("metrics"),
+        )
+        merged_metrics.update(
+            {
+                "schema_aware_composed_payload": True,
+                "schema_aware_sections": ["header", "content", "signatures"],
+            }
+        )
+
+        output_record = {
+            "header": extracted["header"],
+            "content": extracted["content"],
+            "signatures": extracted["signatures"],
+        }
+        confidence_value = extracted.get("confidence")
+        if not isinstance(confidence_value, (int, float)):
+            confidence_value = heuristic_outcome.confidence
+
+        return AgentExtractionOutcome(
+            records=[output_record],
+            matched_fields=["header", "content", "signatures"],
+            missing_fields=[],
+            source_tables=merged_source_tables,
+            strategy="schema_aware_fia",
+            confidence=float(confidence_value) if confidence_value is not None else None,
+            notes=extracted.get("notes"),
+            metrics=merged_metrics,
+            llm={"used": True, "schema_aware": True},
+        )
 
     @staticmethod
     def _prepare_fields(schema_definition: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -687,6 +851,46 @@ class ExtractionAgentService:
             payload["source_tables"] = [
                 entry for entry in source_tables if isinstance(entry, dict)
             ]
+
+        return payload
+
+    @staticmethod
+    def _validate_fia_schema_llm_response(response: Any) -> Optional[Dict[str, Any]]:
+        """Validate response for schema-aware FIA composed payload extraction."""
+        if not isinstance(response, dict):
+            return None
+
+        header = response.get("header")
+        content = response.get("content")
+        signatures = response.get("signatures")
+        if not isinstance(header, dict):
+            return None
+        if not isinstance(content, dict):
+            return None
+        if not isinstance(signatures, list):
+            return None
+
+        payload: Dict[str, Any] = {
+            "header": header,
+            "content": content,
+            "signatures": [entry for entry in signatures if isinstance(entry, dict)],
+        }
+
+        confidence = response.get("confidence")
+        if isinstance(confidence, (int, float)):
+            payload["confidence"] = max(0.0, min(1.0, float(confidence)))
+
+        notes = response.get("notes")
+        if isinstance(notes, str):
+            payload["notes"] = notes
+
+        metrics = response.get("metrics")
+        if isinstance(metrics, dict):
+            payload["metrics"] = metrics
+
+        source_tables = response.get("source_tables")
+        if isinstance(source_tables, list):
+            payload["source_tables"] = [entry for entry in source_tables if isinstance(entry, dict)]
 
         return payload
 
