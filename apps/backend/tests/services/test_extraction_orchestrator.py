@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -13,6 +14,8 @@ from app.models.entities import (
     BatchStatus,
     Document,
     DocumentStatus,
+    ExtractionJob,
+    ExtractionJobStatus,
     NormalizedTableOutput,
     SchemaProposal,
     WorkflowRun,
@@ -37,6 +40,7 @@ def _ensure_database_available() -> None:
 def test_store_extraction_outputs_persists_agent_rows() -> None:
     _ensure_database_available()
 
+    extraction_job_id = f"job-{uuid4().hex[:12]}"
     with session_scope() as session:
         batch = Batch(status=BatchStatus.PROCESSING)
         session.add(batch)
@@ -76,6 +80,16 @@ def test_store_extraction_outputs_persists_agent_rows() -> None:
         session.add(schema)
         session.flush()
 
+        extraction_job = ExtractionJob(
+            id=extraction_job_id,
+            batch_id=batch.id,
+            status=ExtractionJobStatus.RUNNING,
+            schema_ids=[schema.id],
+            started_at=datetime.utcnow(),
+        )
+        session.add(extraction_job)
+        session.flush()
+
     artifacts = ExtractionArtifacts(
         batch_id=batch.id,
         schemas=[
@@ -108,11 +122,13 @@ def test_store_extraction_outputs_persists_agent_rows() -> None:
     )
 
     results = run_extraction_agents(artifacts)
-    outputs_created = store_extraction_outputs("job-1", results)
+    outputs_created = store_extraction_outputs(extraction_job_id, results)
     assert outputs_created == 1
 
     with session_scope() as session:
-        outputs = session.exec(select(AgentOutput).where(AgentOutput.extraction_job_id == "job-1")).all()
+        outputs = session.exec(
+            select(AgentOutput).where(AgentOutput.extraction_job_id == extraction_job_id)
+        ).all()
     assert len(outputs) == 1
     payload = outputs[0].payload
     assert payload["schema"]["definition"]["fields"][0]["name"] == "order_id"

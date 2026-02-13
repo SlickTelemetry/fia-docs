@@ -9,10 +9,10 @@ This document tracks the implementation progress of the Schema-Aware extraction 
 | Phase | Status | Progress |
 |-------|--------|----------|
 | Phase 1: Schema Registry | **Completed** | 100% |
-| Phase 2: Document Classification | **In Progress** | 67% |
-| Phase 3: Schema-Guided Extraction | **In Progress** | 50% |
-| Phase 4: Storage & Integration | **In Progress** | 66% |
-| Phase 5: UI Enhancements | Not Started | 0% |
+| Phase 2: Document Classification | **Completed** | 100% |
+| Phase 3: Schema-Guided Extraction | **In Progress** | 75% |
+| Phase 4: Storage & Integration | **In Progress** | 80% |
+| Phase 5: UI Enhancements | **In Progress** | 40% |
 
 ---
 
@@ -180,6 +180,20 @@ prompt = registry.to_extraction_prompt(schemas)
 | Add FIA metadata fields to `AgentOutput` | **Done** | `app/models/entities.py`, `alembic/versions/0007_agent_output_fia_metadata.py` | Adds document type, schemas used, method/confidence, validation result |
 | Persist metadata in extraction output storage | **Done** | `app/services/extraction_orchestrator.py` | Writes both `AgentOutput` FIA fields and `DocumentClassification` rows |
 | Expose metadata via extraction results API | **Done** | `app/models/schemas.py`, `app/services/orchestrator.py` | `AgentOutputPayload` now includes FIA metadata fields |
+
+---
+
+## Phase 5: UI Enhancements
+
+**Goal:** Surface schema-aware classification and schema usage metadata in the NiceGUI interface.
+
+### Tasks
+
+| Task | Status | File(s) | Notes |
+|------|--------|---------|-------|
+| Show classification + schema metadata in document detail | **Done** | `app/nicegui/components/documents.py` | Displays type, method, confidence, schema IDs, validation summary |
+| Add schema browser component for FIA registry | Not Started | `app/nicegui/components` | Planned dedicated FIA schema browser remains open |
+| Add extraction results panel enhancements | Not Started | `app/nicegui/components` | Planned richer extraction-results level visualization remains open |
 
 ---
 

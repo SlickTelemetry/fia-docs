@@ -60,3 +60,12 @@ Tracks incremental implementation work for FIA schema-aware extraction.
   - validation result JSON
 - Added persistence wiring for `DocumentClassification` rows during extraction output storage.
 - Exposed FIA metadata fields in extraction result API payloads.
+
+### 11:28 PST
+- Updated NiceGUI document detail panel to display schema-aware extraction metadata:
+  - FIA document type
+  - classification method/confidence
+  - schemas used
+  - validation status and coverage
+- Added extraction output refresh/caching for document-level UI metadata rendering.
+- Updated DB-backed extraction orchestrator test fixture to create an `ExtractionJob` row for FK correctness.

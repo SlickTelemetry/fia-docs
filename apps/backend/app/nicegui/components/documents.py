@@ -99,6 +99,7 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
     card_container_ref: Dict[str, ui.element] = {}
 
     document_lock = asyncio.Lock()
+    extraction_lock = asyncio.Lock()
 
     async def refresh_documents() -> None:
         """Refresh documents from backend."""
@@ -112,6 +113,55 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
             response = await backend_client.list_documents(state.batch_id)
             state.update_documents(response.documents)
             rebuild_view()
+
+    async def refresh_extraction_outputs() -> None:
+        """Refresh extraction outputs and FIA metadata from backend."""
+        if extraction_lock.locked():
+            return
+        async with extraction_lock:
+            if not state.batch_id:
+                state.extraction_outputs = {}
+                return
+            response = await backend_client.list_extraction_results(state.batch_id)
+            state.update_extraction_outputs(response)
+
+    def _latest_output(document_id: str) -> Optional[AgentOutputPayload]:
+        outputs = state.extraction_outputs.get(document_id) or []
+        if not outputs:
+            return None
+        return max(outputs, key=lambda output: output.updated_at)
+
+    def _extract_fia_display_data(output: Optional[AgentOutputPayload]) -> Dict[str, Any]:
+        if output is None:
+            return {}
+        payload = output.payload if isinstance(output.payload, dict) else {}
+        results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+        metrics = results.get("metrics") if isinstance(results.get("metrics"), dict) else {}
+        validation = (
+            output.fia_validation_result
+            if isinstance(output.fia_validation_result, dict)
+            else (results.get("validation") if isinstance(results.get("validation"), dict) else None)
+        )
+
+        schemas_used = output.fia_schemas_used
+        if not isinstance(schemas_used, list):
+            schemas_used = metrics.get("fia_schema_ids")
+        if not isinstance(schemas_used, list):
+            schemas_used = []
+
+        confidence = output.fia_classification_confidence
+        if not isinstance(confidence, (int, float)):
+            metric_confidence = metrics.get("fia_classification_confidence")
+            confidence = float(metric_confidence) if isinstance(metric_confidence, (int, float)) else None
+
+        return {
+            "document_type": output.fia_document_type or metrics.get("fia_document_type"),
+            "classification_method": output.fia_classification_method or metrics.get("fia_classification_method"),
+            "classification_confidence": confidence,
+            "schemas_used": [str(item) for item in schemas_used if str(item).strip()],
+            "validation": validation,
+            "strategy": results.get("strategy"),
+        }
 
     def rebuild_view() -> None:
         """Rebuild the document view based on current state and filters."""
@@ -337,6 +387,9 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
                         workflow = await backend_client.get_workflow_state(state.batch_id, doc.document_id)
                         if workflow:
                             state.cache_workflow_state(doc.document_id, workflow)
+                    await refresh_extraction_outputs()
+                    latest_output = _latest_output(doc.document_id)
+                    fia_display = _extract_fia_display_data(latest_output)
 
                     metrics_container.clear()
                     with metrics_container:
@@ -357,6 +410,62 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
                                                 ui.label(
                                                     f"{val:.2f}" if isinstance(val, float) else str(val)
                                                 ).classes("text-sm font-medium text-slate-200")
+
+                        if fia_display.get("document_type"):
+                            ui.label("Schema-Aware Extraction").classes(
+                                "text-sm font-semibold text-slate-400 uppercase tracking-wide mt-2"
+                            )
+
+                            with ui.row().classes("items-center gap-2 flex-wrap"):
+                                ui.icon("schema").classes("text-amber-400")
+                                ui.label(str(fia_display["document_type"])).classes(
+                                    "text-sm font-medium text-slate-100"
+                                )
+                                method = fia_display.get("classification_method")
+                                if method:
+                                    ui.label(f"Method: {method}").classes(
+                                        "text-xs text-slate-400 px-2 py-0.5 rounded bg-slate-800/60"
+                                    )
+                                confidence = fia_display.get("classification_confidence")
+                                if isinstance(confidence, (int, float)):
+                                    ui.label(f"Confidence: {confidence:.0%}").classes(
+                                        "text-xs text-slate-400 px-2 py-0.5 rounded bg-slate-800/60"
+                                    )
+                                strategy = fia_display.get("strategy")
+                                if strategy:
+                                    ui.label(f"Strategy: {strategy}").classes(
+                                        "text-xs text-slate-400 px-2 py-0.5 rounded bg-slate-800/60"
+                                    )
+
+                            schemas_used = fia_display.get("schemas_used") or []
+                            if schemas_used:
+                                with ui.row().classes("items-center gap-2 flex-wrap mt-2"):
+                                    ui.label("Schemas:").classes("text-xs text-slate-500")
+                                    for schema in schemas_used[:8]:
+                                        ui.label(schema).classes(
+                                            "text-[11px] text-amber-200 px-2 py-0.5 rounded bg-amber-500/20"
+                                        )
+
+                            validation = fia_display.get("validation")
+                            if isinstance(validation, dict):
+                                is_valid = validation.get("is_valid")
+                                coverage = validation.get("field_coverage")
+                                errors = validation.get("errors") or []
+                                warnings = validation.get("warnings") or []
+                                with ui.row().classes("items-center gap-2 flex-wrap mt-2"):
+                                    badge_color = "bg-emerald-500/20 text-emerald-200" if is_valid else "bg-red-500/20 text-red-200"
+                                    badge_label = "Validation: Pass" if is_valid else "Validation: Needs Review"
+                                    ui.label(badge_label).classes(f"text-[11px] px-2 py-0.5 rounded {badge_color}")
+                                    if isinstance(coverage, (int, float)):
+                                        ui.label(f"Coverage: {coverage:.0%}").classes(
+                                            "text-[11px] text-slate-300 px-2 py-0.5 rounded bg-slate-800/60"
+                                        )
+                                    ui.label(f"Errors: {len(errors)}").classes(
+                                        "text-[11px] text-slate-300 px-2 py-0.5 rounded bg-slate-800/60"
+                                    )
+                                    ui.label(f"Warnings: {len(warnings)}").classes(
+                                        "text-[11px] text-slate-300 px-2 py-0.5 rounded bg-slate-800/60"
+                                    )
 
                 asyncio.create_task(load_workflow_data())
 
@@ -495,6 +604,7 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
     # Auto-refresh timer
     async def periodic_refresh() -> None:
         await refresh_documents()
+        await refresh_extraction_outputs()
         if "container" in card_container_ref and state.documents:
             count_badge.set_text(str(len(state.documents)))
 
@@ -502,3 +612,4 @@ def render_documents_panel(state: BatchSessionState, ensure_batch: Callable[[], 
 
     # Initial load
     asyncio.create_task(refresh_documents())
+    asyncio.create_task(refresh_extraction_outputs())
