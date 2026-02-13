@@ -11,7 +11,7 @@ This document tracks the implementation progress of the Schema-Aware extraction 
 | Phase 1: Schema Registry | **Completed** | 100% |
 | Phase 2: Document Classification | **In Progress** | 67% |
 | Phase 3: Schema-Guided Extraction | **In Progress** | 50% |
-| Phase 4: Storage & Integration | Not Started | 0% |
+| Phase 4: Storage & Integration | **In Progress** | 66% |
 | Phase 5: UI Enhancements | Not Started | 0% |
 
 ---
@@ -164,6 +164,22 @@ prompt = registry.to_extraction_prompt(schemas)
   - `validation.errors[]`
   - `validation.warnings[]`
 - When schema-aware extraction cannot be executed safely, system returns to the existing hybrid pipeline.
+
+---
+
+## Phase 4: Storage & Integration
+
+**Goal:** Persist schema-aware metadata and expose it to downstream API/UI consumers.
+
+### Tasks
+
+| Task | Status | File(s) | Notes |
+|------|--------|---------|-------|
+| Add `DocumentClassification` storage model | **Done** | `app/models/entities.py` | Added dedicated persisted classification entity |
+| Add DB migration for classification + extraction mode | **Done** | `alembic/versions/0006_schema_aware_metadata.py` | Adds `document_classifications` table and `batches.extraction_mode` |
+| Add FIA metadata fields to `AgentOutput` | **Done** | `app/models/entities.py`, `alembic/versions/0007_agent_output_fia_metadata.py` | Adds document type, schemas used, method/confidence, validation result |
+| Persist metadata in extraction output storage | **Done** | `app/services/extraction_orchestrator.py` | Writes both `AgentOutput` FIA fields and `DocumentClassification` rows |
+| Expose metadata via extraction results API | **Done** | `app/models/schemas.py`, `app/services/orchestrator.py` | `AgentOutputPayload` now includes FIA metadata fields |
 
 ---
 

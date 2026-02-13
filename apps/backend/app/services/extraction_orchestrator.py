@@ -8,7 +8,7 @@ from sqlmodel import select
 
 from ..core.dependencies import get_llm_client
 from ..models.database import session_scope
-from ..models.entities import AgentOutput, ExtractionMode
+from ..models.entities import AgentOutput, DocumentClassification, ExtractionMode
 from .extraction_agents import ExtractionAgentService
 from .extraction_loader import ExtractionArtifacts, DocumentExtractionDTO
 
@@ -28,6 +28,48 @@ def _count_schema_pairs(artifacts: ExtractionArtifacts) -> int:
     for schema in artifacts.schemas:
         total += len(_target_documents(artifacts.documents, schema))
     return total
+
+
+def _extract_fia_metadata(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract persisted FIA metadata from an extraction payload."""
+    results = payload.get("results")
+    if not isinstance(results, dict):
+        return {}
+
+    metrics = results.get("metrics")
+    if not isinstance(metrics, dict):
+        metrics = {}
+
+    validation = results.get("validation")
+    if not isinstance(validation, dict):
+        validation = None
+
+    schemas_used = metrics.get("fia_schema_ids")
+    if not isinstance(schemas_used, list):
+        schemas_used = None
+    elif schemas_used:
+        schemas_used = [str(item) for item in schemas_used]
+
+    confidence = metrics.get("fia_classification_confidence")
+    classification_confidence: Optional[float] = None
+    if isinstance(confidence, (int, float)):
+        classification_confidence = float(confidence)
+
+    matched_indicators = metrics.get("fia_matched_indicators")
+    if not isinstance(matched_indicators, list):
+        matched_indicators = None
+    elif matched_indicators:
+        matched_indicators = [str(item) for item in matched_indicators]
+
+    return {
+        "fia_document_type": str(metrics.get("fia_document_type") or "").strip() or None,
+        "fia_schemas_used": schemas_used,
+        "fia_classification_method": str(metrics.get("fia_classification_method") or "").strip() or None,
+        "fia_classification_confidence": classification_confidence,
+        "fia_validation_result": validation,
+        "matched_pattern": str(metrics.get("fia_matched_pattern") or "").strip() or None,
+        "matched_indicators": matched_indicators,
+    }
 
 
 @dataclass
@@ -139,6 +181,8 @@ def store_extraction_outputs(
     outputs_created = 0
     with session_scope() as session:
         for result in results:
+            metadata = _extract_fia_metadata(result.payload)
+
             existing = session.exec(
                 select(AgentOutput).where(
                     AgentOutput.extraction_job_id == extraction_job_id,
@@ -155,8 +199,38 @@ def store_extraction_outputs(
                     schema_id=result.schema_id,
                     payload=result.payload,
                     confidence=result.confidence,
+                    fia_document_type=metadata.get("fia_document_type"),
+                    fia_schemas_used=metadata.get("fia_schemas_used"),
+                    fia_classification_method=metadata.get("fia_classification_method"),
+                    fia_classification_confidence=metadata.get("fia_classification_confidence"),
+                    fia_validation_result=metadata.get("fia_validation_result"),
                 )
             )
+
+            document_type = metadata.get("fia_document_type")
+            classification_method = metadata.get("fia_classification_method")
+            if isinstance(document_type, str) and document_type:
+                existing_classifications = session.exec(
+                    select(DocumentClassification).where(
+                        DocumentClassification.extraction_job_id == extraction_job_id,
+                        DocumentClassification.document_id == result.document_id,
+                    )
+                ).all()
+                for row in existing_classifications:
+                    session.delete(row)
+
+                session.add(
+                    DocumentClassification(
+                        extraction_job_id=extraction_job_id,
+                        document_id=result.document_id,
+                        document_type=document_type,
+                        confidence=float(metadata.get("fia_classification_confidence") or 0.0),
+                        classification_method=classification_method or "unknown",
+                        matched_pattern=metadata.get("matched_pattern"),
+                        matched_indicators=metadata.get("matched_indicators"),
+                        schemas_applied=metadata.get("fia_schemas_used"),
+                    )
+                )
             outputs_created += 1
     return outputs_created
 

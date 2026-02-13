@@ -164,6 +164,17 @@ class AgentOutput(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     confidence: Optional[float] = Field(default=None)
+    fia_document_type: Optional[str] = Field(default=None, nullable=True)
+    fia_schemas_used: Optional[list[str]] = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
+    fia_classification_method: Optional[str] = Field(default=None, nullable=True)
+    fia_classification_confidence: Optional[float] = Field(default=None, nullable=True)
+    fia_validation_result: Optional[Dict[str, Any]] = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
     created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
     updated_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
 

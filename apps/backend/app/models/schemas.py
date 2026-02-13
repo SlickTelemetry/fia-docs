@@ -142,6 +142,11 @@ class AgentOutputPayload(BaseModel):
     document_filename: Optional[str] = None
     schema_id: str
     confidence: Optional[float] = None
+    fia_document_type: Optional[str] = None
+    fia_schemas_used: Optional[List[str]] = None
+    fia_classification_method: Optional[str] = None
+    fia_classification_confidence: Optional[float] = None
+    fia_validation_result: Optional[Dict[str, Any]] = None
     payload: Dict[str, Any]
     created_at: datetime
     updated_at: datetime

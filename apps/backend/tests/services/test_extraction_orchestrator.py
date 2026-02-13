@@ -20,6 +20,7 @@ from app.models.entities import (
 from app.services.extraction_loader import ExtractionArtifacts, DocumentExtractionDTO, NormalizedTableDTO
 from app.services.extraction_orchestrator import (
     ExtractionResult,
+    _extract_fia_metadata,
     run_extraction_agents,
     store_extraction_outputs,
 )
@@ -164,3 +165,29 @@ def test_run_extraction_agents_emits_progress_context() -> None:
     assert context["records"] == 1
     assert context["matched_fields"] == ["order_id"]
     assert result.payload["results"]["records"][0]["order_id"] == "A-1"
+
+
+def test_extract_fia_metadata_from_payload() -> None:
+    payload = {
+        "results": {
+            "metrics": {
+                "fia_document_type": "summons",
+                "fia_schema_ids": ["document_header", "summons", "signature"],
+                "fia_classification_method": "filename",
+                "fia_classification_confidence": 0.95,
+                "fia_matched_pattern": "summons",
+                "fia_matched_indicators": ["required to report"],
+            },
+            "validation": {"is_valid": True, "field_coverage": 0.9},
+        }
+    }
+
+    metadata = _extract_fia_metadata(payload)
+
+    assert metadata["fia_document_type"] == "summons"
+    assert metadata["fia_schemas_used"] == ["document_header", "summons", "signature"]
+    assert metadata["fia_classification_method"] == "filename"
+    assert metadata["fia_classification_confidence"] == 0.95
+    assert metadata["matched_pattern"] == "summons"
+    assert metadata["matched_indicators"] == ["required to report"]
+    assert metadata["fia_validation_result"] == {"is_valid": True, "field_coverage": 0.9}

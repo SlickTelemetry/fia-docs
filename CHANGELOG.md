@@ -52,3 +52,11 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Added Alembic migration `0006_schema_aware_metadata.py`:
   - creates `document_classifications` table
   - adds missing `batches.extraction_mode` column and enum type
+
+### 11:26 PST
+- Added FIA metadata columns to `agent_outputs` model and migration `0007_agent_output_fia_metadata.py`.
+- Updated extraction output storage to persist:
+  - `fia_document_type`, schema IDs, classification method/confidence
+  - validation result JSON
+- Added persistence wiring for `DocumentClassification` rows during extraction output storage.
+- Exposed FIA metadata fields in extraction result API payloads.
