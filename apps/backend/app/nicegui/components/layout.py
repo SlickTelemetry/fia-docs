@@ -7,6 +7,7 @@ from ..state import BatchSessionState
 from ..tasks import ProgressSubscription
 from .documents import render_documents_panel
 from .extraction_config import render_extraction_config
+from .fia_schemas import render_fia_schema_browser
 from .progress import render_progress_panel
 from .prompt_editor import render_prompt_editor
 from .recent_activity import render_recent_activity
@@ -68,5 +69,6 @@ def register_page():
                 with ui.column().classes("flex-1 w-full min-w-0 gap-4"):
                     render_progress_panel(state)
                     render_schema_panel(state, ensure_batch_id)
+                    render_fia_schema_browser()
                 with ui.column().classes("w-full lg:w-80 min-w-0"):
                     render_recent_activity(state)
