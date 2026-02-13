@@ -147,6 +147,7 @@ class AgentExtractionOutcome:
     notes: Optional[str] = None
     metrics: Dict[str, Any] = field(default_factory=dict)
     llm: Dict[str, Any] = field(default_factory=dict)
+    validation: Optional[Dict[str, Any]] = None
 
     def to_payload(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -164,6 +165,8 @@ class AgentExtractionOutcome:
             payload["metrics"] = self.metrics
         if self.llm:
             payload["llm"] = self.llm
+        if self.validation:
+            payload["validation"] = self.validation
         return payload
 
 
@@ -510,6 +513,15 @@ class ExtractionAgentService:
             "content": extracted["content"],
             "signatures": extracted["signatures"],
         }
+        validation_result = get_registry().validate_extraction(output_record, schemas)
+        merged_metrics.update(
+            {
+                "fia_validation_is_valid": validation_result.get("is_valid"),
+                "fia_validation_field_coverage": validation_result.get("field_coverage"),
+                "fia_validation_error_count": len(validation_result.get("errors", [])),
+                "fia_validation_warning_count": len(validation_result.get("warnings", [])),
+            }
+        )
         confidence_value = extracted.get("confidence")
         if not isinstance(confidence_value, (int, float)):
             confidence_value = heuristic_outcome.confidence
@@ -524,6 +536,7 @@ class ExtractionAgentService:
             notes=extracted.get("notes"),
             metrics=merged_metrics,
             llm={"used": True, "schema_aware": True},
+            validation=validation_result,
         )
 
     @staticmethod

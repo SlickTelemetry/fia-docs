@@ -109,9 +109,13 @@ def test_schema_aware_extract_uses_llm_for_classification_fallback() -> None:
     assert outcome.strategy == "schema_aware_fia"
     assert outcome.records[0]["content"]["car_number"] == 99
     assert outcome.records[0]["signatures"][0]["name"] == "Steward A"
+    assert outcome.validation is not None
+    assert "is_valid" in outcome.validation
+    assert "validation" in outcome.to_payload()
     assert outcome.metrics["fia_document_type"] == "summons"
     assert outcome.metrics["fia_classification_method"] == "llm"
     assert outcome.metrics["fia_classification_confidence"] == pytest.approx(0.72)
+    assert "fia_validation_is_valid" in outcome.metrics
     assert len(llm.calls) == 2
     assert "unresolved sporting matter" in llm.calls[0]["user_prompt"]
 

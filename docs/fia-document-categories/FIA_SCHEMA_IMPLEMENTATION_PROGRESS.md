@@ -10,7 +10,7 @@ This document tracks the implementation progress of the Schema-Aware extraction 
 |-------|--------|----------|
 | Phase 1: Schema Registry | **Completed** | 100% |
 | Phase 2: Document Classification | **In Progress** | 67% |
-| Phase 3: Schema-Guided Extraction | Not Started | 0% |
+| Phase 3: Schema-Guided Extraction | **In Progress** | 50% |
 | Phase 4: Storage & Integration | Not Started | 0% |
 | Phase 5: UI Enhancements | Not Started | 0% |
 
@@ -137,6 +137,33 @@ prompt = registry.to_extraction_prompt(schemas)
   1. `StructuralMap.sections.preview` (ingestion-derived raw text preview, preferred)
   2. Workflow summary preview/state fallback
   3. Document summary text fallback
+
+---
+
+## Phase 3: Schema-Guided Extraction
+
+**Goal:** Use selected FIA schemas to produce compositional extraction payloads and validate output quality.
+
+### Tasks
+
+| Task | Status | File(s) | Notes |
+|------|--------|---------|-------|
+| Implement schema-aware extraction path | **Done** | `app/services/extraction_agents.py` | Composed output now targets `header/content/signatures` |
+| Add hybrid fallback behavior | **Done** | `app/services/extraction_agents.py` | Falls back when classification is UNKNOWN or LLM unavailable |
+| Add extraction validation | **Done** | `app/services/extraction_agents.py`, `app/services/fia_schemas/registry.py` | Validation result attached to extraction payload |
+| Expand extraction tests | **Done** | `tests/services/test_extraction_agents.py` | Covers composed path + fallback behaviors |
+
+### Implementation Notes (2026-02-13)
+
+- `SCHEMA_AWARE` mode now supports a dedicated composed extraction strategy:
+  - strategy: `schema_aware_fia`
+  - payload sections: `header`, `content`, `signatures`
+- Validation is now executed against selected FIA schemas and attached to extraction output:
+  - `validation.is_valid`
+  - `validation.field_coverage`
+  - `validation.errors[]`
+  - `validation.warnings[]`
+- When schema-aware extraction cannot be executed safely, system returns to the existing hybrid pipeline.
 
 ---
 

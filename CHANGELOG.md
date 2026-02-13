@@ -41,3 +41,8 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Added explicit hybrid fallback path for schema-aware mode when classification is `UNKNOWN`.
 - Added explicit hybrid fallback path for schema-aware mode when no LLM client is available.
 - Added unit coverage for schema-aware fallback behavior and composed payload extraction.
+
+### 11:17 PST
+- Wired schema validation into composed FIA extraction via `FIASchemaRegistry.validate_extraction(...)`.
+- Added `validation` payload support in extraction outcomes for schema-aware responses.
+- Added metrics for validation status, coverage, and error/warning counts.
