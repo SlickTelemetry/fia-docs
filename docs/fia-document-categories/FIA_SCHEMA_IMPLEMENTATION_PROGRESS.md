@@ -133,6 +133,10 @@ prompt = registry.to_extraction_prompt(schemas)
   2. content indicators
   3. LLM fallback (if enabled)
   4. unknown fallback
+- `content_preview` source for classification has been defined as:
+  1. `StructuralMap.sections.preview` (ingestion-derived raw text preview, preferred)
+  2. Workflow summary preview/state fallback
+  3. Document summary text fallback
 
 ---
 

@@ -19,3 +19,9 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Added unit tests for FIA classification registry fallback behavior.
 - Added unit tests for schema-aware extraction classification metrics and LLM fallback.
 - Updated implementation progress document to mark Phase 2 as in progress with completed tasks.
+
+### 11:08 PST
+- Confirmed `content_preview` strategy for FIA classification:
+  - Prefer ingestion-derived text preview from `StructuralMap.sections.preview`.
+  - Fall back to workflow summary preview/state.
+  - Fall back to stored document summary text.
