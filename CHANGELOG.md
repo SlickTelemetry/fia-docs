@@ -30,3 +30,8 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Extended `DocumentExtractionDTO` with `content_preview`.
 - Implemented loader-side preview selection in `load_extraction_artifacts(...)` using the confirmed source hierarchy.
 - Added extraction loader test coverage for structural-map based preview propagation.
+
+### 11:10 PST
+- Plumbed `content_preview` from extraction orchestrator into `ExtractionAgentService.extract(...)`.
+- Updated schema-aware classification to prioritize propagated preview over table-derived fallback.
+- Added test assertion that schema-aware LLM classification receives the propagated preview context.

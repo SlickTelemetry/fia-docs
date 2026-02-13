@@ -79,6 +79,7 @@ def run_extraction_agents(
             outcome = agent_service.extract(
                 schema_definition=definition,
                 document=document,
+                content_preview=document.content_preview,
                 extraction_mode=extraction_mode,
             )
 

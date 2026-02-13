@@ -32,11 +32,16 @@ class StubJSONClient:
         return response
 
 
-def _build_document(filename: str, records: List[Dict[str, Any]]) -> DocumentExtractionDTO:
+def _build_document(
+    filename: str,
+    records: List[Dict[str, Any]],
+    content_preview: Optional[str] = None,
+) -> DocumentExtractionDTO:
     return DocumentExtractionDTO(
         document_id="doc-1",
         filename=filename,
         workflow_run_id=None,
+        content_preview=content_preview,
         normalized_tables=[
             NormalizedTableDTO(
                 table_name="Main",
@@ -91,6 +96,7 @@ def test_schema_aware_extract_uses_llm_for_classification_fallback() -> None:
     document = _build_document(
         filename="doc-unknown.pdf",
         records=[{"car_number": "99"}],
+        content_preview="Internal correspondence regarding an unresolved sporting matter.",
     )
 
     outcome = service.extract(
@@ -104,3 +110,4 @@ def test_schema_aware_extract_uses_llm_for_classification_fallback() -> None:
     assert outcome.metrics["fia_classification_method"] == "llm"
     assert outcome.metrics["fia_classification_confidence"] == pytest.approx(0.72)
     assert len(llm.calls) == 2
+    assert "unresolved sporting matter" in llm.calls[0]["user_prompt"]

@@ -163,6 +163,7 @@ class ExtractionAgentService:
         *,
         schema_definition: Dict[str, Any],
         document: DocumentExtractionDTO,
+        content_preview: Optional[str] = None,
         extraction_mode: ExtractionMode = ExtractionMode.HYBRID,
     ) -> AgentExtractionOutcome:
         """Extract data from document using specified extraction mode.
@@ -170,6 +171,7 @@ class ExtractionAgentService:
         Args:
             schema_definition: Schema defining fields to extract
             document: Document data including normalized tables
+            content_preview: Optional ingestion/summary preview for classification context
             extraction_mode: Extraction strategy to use:
                 - HEURISTIC: Fast column-matching only, no LLM
                 - LLM_ONLY: Always use LLM for extraction
@@ -265,10 +267,14 @@ class ExtractionAgentService:
 
         if extraction_mode == ExtractionMode.SCHEMA_AWARE:
             registry = get_registry()
-            content_preview = self._build_content_preview(document)
+            classification_preview = (
+                content_preview
+                or document.content_preview
+                or self._build_content_preview(document)
+            )
             classification = registry.classify_document(
                 filename=document.filename,
-                content_preview=content_preview,
+                content_preview=classification_preview,
                 llm_runner=self._llm_runner,
             )
             fia_schemas = registry.get_schemas_for_document(classification.document_type)
