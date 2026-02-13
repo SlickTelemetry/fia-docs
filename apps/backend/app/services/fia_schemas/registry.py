@@ -6,6 +6,7 @@ including document classification and schema lookup functionality.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +19,7 @@ from ...models.fia_schemas import (
     FIADocumentType,
     FIASchema,
 )
+from ..llm import JSONCompletionClient, LLMClientError, LLMResponseFormatError
 from .base import BASE_SCHEMAS
 from .classification import CLASSIFICATION_SCHEMAS
 from .decisions import DECISION_SCHEMAS
@@ -26,6 +28,17 @@ from .procedural import PROCEDURAL_SCHEMAS
 from .technical import TECHNICAL_SCHEMAS
 
 logger = get_logger(__name__)
+
+CLASSIFICATION_SYSTEM_PROMPT = (
+    "You classify FIA Formula 1 official document types.\n"
+    "Return JSON only with:\n"
+    "{\n"
+    '  "document_type": "one of the provided type keys",\n'
+    '  "confidence": 0.0-1.0,\n'
+    '  "reason": "short optional reason"\n'
+    "}\n"
+    "Be conservative and do not invent unsupported keys."
+)
 
 
 class FIASchemaRegistry:
@@ -88,17 +101,20 @@ class FIASchemaRegistry:
         self,
         filename: str,
         content_preview: Optional[str] = None,
+        llm_runner: Optional[JSONCompletionClient] = None,
     ) -> DocumentClassificationResult:
         """Classify a document type based on filename and content.
 
         Uses a multi-stage classification approach:
         1. Filename pattern matching (highest priority)
         2. Content indicator matching (fallback)
-        3. Unknown type (if no match)
+        3. LLM fallback classification
+        4. Unknown type (if no match)
 
         Args:
             filename: The document filename
             content_preview: Optional content preview for content-based classification
+            llm_runner: Optional LLM client for final fallback classification
 
         Returns:
             DocumentClassificationResult with type, confidence, and method
@@ -158,7 +174,16 @@ class FIASchemaRegistry:
                     matched_indicators=matched_indicators,
                 )
 
-        # Stage 3: Unknown type
+        # Stage 3: LLM fallback
+        llm_result = self._classify_with_llm(
+            filename=filename,
+            content_preview=content_preview,
+            llm_runner=llm_runner,
+        )
+        if llm_result is not None:
+            return llm_result
+
+        # Stage 4: Unknown type
         logger.debug(
             "Document classification failed",
             filename=filename,
@@ -169,6 +194,68 @@ class FIASchemaRegistry:
             document_type=FIADocumentType.UNKNOWN,
             confidence=0.0,
             method=ClassificationMethod.FALLBACK,
+        )
+
+    def _classify_with_llm(
+        self,
+        *,
+        filename: str,
+        content_preview: Optional[str],
+        llm_runner: Optional[JSONCompletionClient],
+    ) -> Optional[DocumentClassificationResult]:
+        """Run LLM fallback classification when deterministic matching fails."""
+        if llm_runner is None:
+            return None
+        if not content_preview:
+            return None
+
+        supported_types = [doc_type.value for doc_type in self._document_mappings.keys()]
+        user_payload = {
+            "filename": filename,
+            "content_preview": content_preview[:2500],
+            "supported_document_types": supported_types,
+        }
+        try:
+            response = llm_runner.generate_json(
+                system_prompt=CLASSIFICATION_SYSTEM_PROMPT,
+                user_prompt=json.dumps(user_payload),
+            )
+        except (LLMClientError, LLMResponseFormatError, ValueError, TypeError) as exc:
+            logger.warning(
+                "LLM document classification failed",
+                filename=filename,
+                error=str(exc),
+            )
+            return None
+
+        if not isinstance(response, dict):
+            return None
+        document_type_value = response.get("document_type")
+        if not isinstance(document_type_value, str):
+            return None
+
+        try:
+            document_type = FIADocumentType(document_type_value.strip().lower())
+        except ValueError:
+            return None
+        if document_type not in self._document_mappings:
+            return None
+
+        confidence_raw = response.get("confidence")
+        confidence = 0.6
+        if isinstance(confidence_raw, (int, float)):
+            confidence = max(0.0, min(1.0, float(confidence_raw)))
+
+        logger.debug(
+            "Document classified by llm fallback",
+            filename=filename,
+            document_type=document_type.value,
+            confidence=confidence,
+        )
+        return DocumentClassificationResult(
+            document_type=document_type,
+            confidence=confidence,
+            method=ClassificationMethod.LLM,
         )
 
     def get_schemas_for_document(

@@ -8,3 +8,9 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Initialized changelog for FIA schema implementation work.
 - Confirmed current status from `/docs/fia-document-categories/FIA_SCHEMA_IMPLEMENTATION_PROGRESS.md`.
 - Planned first implementation slice: Phase 2 classification integration into extraction flow.
+
+### 10:17 PST
+- Implemented FIA document classification integration in `SCHEMA_AWARE` extraction mode.
+- Added LLM fallback classification path to `FIASchemaRegistry.classify_document(...)`.
+- Added schema-aware extraction metrics (document type, method, confidence, schema IDs).
+- Added schema-aware context payload for LLM-assisted extraction refinement.

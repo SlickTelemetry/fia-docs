@@ -8,7 +8,9 @@ from typing import Any, Dict, Iterable, List, Optional
 from structlog import get_logger
 
 from ..models.entities import ExtractionMode
+from ..models.fia_schemas import DocumentClassificationResult, FIADocumentType
 from .extraction_loader import DocumentExtractionDTO, NormalizedTableDTO
+from .fia_schemas import get_registry
 from .llm import JSONCompletionClient, LLMClientError, LLMResponseFormatError
 from .agents.prompts import EXTRACTION_SYSTEM_PROMPT
 
@@ -262,19 +264,44 @@ class ExtractionAgentService:
             return heuristic_outcome
 
         if extraction_mode == ExtractionMode.SCHEMA_AWARE:
-            # Schema-aware mode - for now, uses hybrid with schema hints
-            # Future: load FIA schemas and match document type first
-            logger.info(
-                "Schema-aware extraction mode; using hybrid with schema context",
-                document_id=document.document_id,
+            registry = get_registry()
+            content_preview = self._build_content_preview(document)
+            classification = registry.classify_document(
+                filename=document.filename,
+                content_preview=content_preview,
+                llm_runner=self._llm_runner,
             )
-            # Fall through to hybrid behavior with schema context note
+            fia_schemas = registry.get_schemas_for_document(classification.document_type)
+            fia_schema_ids = [schema.schema_id for schema in fia_schemas]
+            schema_prompt = registry.to_extraction_prompt(
+                schemas=fia_schemas,
+                document_type=classification.document_type,
+            )
+
+            logger.info(
+                "Schema-aware extraction mode; FIA classification completed",
+                document_id=document.document_id,
+                document_type=classification.document_type.value,
+                method=classification.method.value,
+                confidence=classification.confidence,
+            )
             heuristic_outcome = self._project_from_match(
                 best_match=best_match,
                 matches=matches,
                 fields=fields,
             )
-            heuristic_outcome.metrics["extraction_mode"] = extraction_mode.value
+            heuristic_outcome.metrics.update(
+                self._schema_aware_metrics(
+                    extraction_mode=extraction_mode,
+                    classification=classification,
+                    schema_ids=fia_schema_ids,
+                    schema_prompt=schema_prompt,
+                )
+            )
+            if classification.document_type == FIADocumentType.UNKNOWN:
+                heuristic_outcome.notes = (
+                    "FIA classification unresolved; used generic schema projection fallback."
+                )
 
             if not self._llm_runner:
                 heuristic_outcome.strategy = f"schema_aware_{heuristic_outcome.strategy}"
@@ -286,10 +313,22 @@ class ExtractionAgentService:
                 fields=fields,
                 heuristic_outcome=heuristic_outcome,
                 matches=matches,
+                extra_context={
+                    "fia_document_classification": classification.model_dump(mode="json"),
+                    "fia_schema_ids": fia_schema_ids,
+                    "fia_schema_prompt": schema_prompt,
+                },
             )
             if refined:
                 refined.strategy = "schema_aware_llm"
-                refined.metrics["extraction_mode"] = extraction_mode.value
+                refined.metrics.update(
+                    self._schema_aware_metrics(
+                        extraction_mode=extraction_mode,
+                        classification=classification,
+                        schema_ids=fia_schema_ids,
+                        schema_prompt=schema_prompt,
+                    )
+                )
                 return refined
 
             heuristic_outcome.strategy = f"schema_aware_{heuristic_outcome.strategy}"
@@ -501,6 +540,7 @@ class ExtractionAgentService:
         fields: List[Dict[str, Any]],
         heuristic_outcome: AgentExtractionOutcome,
         matches: List[TableMatch],
+        extra_context: Optional[Dict[str, Any]] = None,
     ) -> Optional[AgentExtractionOutcome]:
         candidate_tables = self._candidate_tables_for_llm(matches, heuristic_outcome)
         if not candidate_tables:
@@ -516,6 +556,8 @@ class ExtractionAgentService:
             "normalized_tables": [table.to_preview_dict(record_limit=6) for table in candidate_tables],
             "projected_records": heuristic_outcome.records[:6],
         }
+        if extra_context:
+            payload["schema_aware_context"] = extra_context
 
         try:
             response = self._llm_runner.generate_json(
@@ -668,6 +710,55 @@ class ExtractionAgentService:
         if isinstance(llm_metrics, dict):
             merged.update(llm_metrics)
         return merged
+
+    @staticmethod
+    def _build_content_preview(document: DocumentExtractionDTO, max_chars: int = 2500) -> str:
+        """Build lightweight text preview from normalized table content."""
+        fragments: List[str] = []
+        for table in document.normalized_tables[:4]:
+            if table.table_name:
+                fragments.append(f"table: {table.table_name}")
+            for record in table.records[:4]:
+                if not isinstance(record, dict):
+                    continue
+                row_parts: List[str] = []
+                for key, value in list(record.items())[:8]:
+                    row_parts.append(f"{key}: {value}")
+                if row_parts:
+                    fragments.append("; ".join(row_parts))
+            if sum(len(fragment) for fragment in fragments) >= max_chars:
+                break
+        preview = "\n".join(fragments)
+        if len(preview) > max_chars:
+            return preview[:max_chars]
+        return preview
+
+    @staticmethod
+    def _schema_aware_metrics(
+        *,
+        extraction_mode: ExtractionMode,
+        classification: DocumentClassificationResult,
+        schema_ids: Optional[List[str]] = None,
+        schema_prompt: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        metrics: Dict[str, Any] = {"extraction_mode": extraction_mode.value}
+        if schema_ids is None:
+            return metrics
+        metrics.update(
+            {
+                "fia_document_type": classification.document_type.value,
+                "fia_classification_method": classification.method.value,
+                "fia_classification_confidence": round(float(classification.confidence), 4),
+                "fia_schema_ids": schema_ids,
+            }
+        )
+        if classification.matched_pattern:
+            metrics["fia_matched_pattern"] = classification.matched_pattern
+        if classification.matched_indicators:
+            metrics["fia_matched_indicators"] = classification.matched_indicators
+        if schema_prompt:
+            metrics["fia_schema_prompt_length"] = len(schema_prompt)
+        return metrics
 
 
 __all__ = ["ExtractionAgentService", "AgentExtractionOutcome", "TableMatch"]
