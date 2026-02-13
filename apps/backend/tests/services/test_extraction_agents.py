@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from app.models.entities import ExtractionMode
+from app.services.extraction_agents import ExtractionAgentService
+from app.services.extraction_loader import DocumentExtractionDTO, NormalizedTableDTO
+
+
+class StubJSONClient:
+    def __init__(self, responses: List[Any]) -> None:
+        self._responses = responses
+        self.calls: List[Dict[str, str]] = []
+
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: Optional[str] = None,
+        *,
+        messages: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        if messages is not None:
+            raise AssertionError("Extraction agent should call JSON endpoint with user_prompt")
+        self.calls.append({"system_prompt": system_prompt, "user_prompt": user_prompt or ""})
+        if not self._responses:
+            raise AssertionError("No stubbed responses remaining")
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def _build_document(filename: str, records: List[Dict[str, Any]]) -> DocumentExtractionDTO:
+    return DocumentExtractionDTO(
+        document_id="doc-1",
+        filename=filename,
+        workflow_run_id=None,
+        normalized_tables=[
+            NormalizedTableDTO(
+                table_name="Main",
+                records=records,
+                schema={"fields": [{"name": "car_number", "type": "integer"}]},
+                metadata={"source": "unit-test"},
+                element_id="tbl-1",
+                page_number=1,
+            )
+        ],
+        schema_snapshot=None,
+    )
+
+
+def test_schema_aware_extract_adds_fia_metrics_from_filename() -> None:
+    service = ExtractionAgentService(llm_runner=None)
+    document = _build_document(
+        filename="Summons - Car 18.pdf",
+        records=[{"car_number": "18"}],
+    )
+
+    outcome = service.extract(
+        schema_definition={"fields": [{"name": "car_number", "type": "integer"}]},
+        document=document,
+        extraction_mode=ExtractionMode.SCHEMA_AWARE,
+    )
+
+    assert outcome.records[0]["car_number"] == 18
+    assert outcome.strategy.startswith("schema_aware_")
+    assert outcome.metrics["extraction_mode"] == ExtractionMode.SCHEMA_AWARE.value
+    assert outcome.metrics["fia_document_type"] == "summons"
+    assert outcome.metrics["fia_classification_method"] == "filename"
+    assert "summons" in outcome.metrics["fia_schema_ids"]
+    assert outcome.metrics["fia_schema_prompt_length"] > 0
+
+
+def test_schema_aware_extract_uses_llm_for_classification_fallback() -> None:
+    llm = StubJSONClient(
+        [
+            {"document_type": "summons", "confidence": 0.72},
+            {
+                "records": [{"car_number": 99}],
+                "matched_fields": ["car_number"],
+                "missing_fields": [],
+                "confidence": 0.81,
+                "source_tables": [{"table_name": "Main", "confidence": 0.9}],
+                "metrics": {"llm_validated": True},
+            },
+        ]
+    )
+    service = ExtractionAgentService(llm_runner=llm)
+    document = _build_document(
+        filename="doc-unknown.pdf",
+        records=[{"car_number": "99"}],
+    )
+
+    outcome = service.extract(
+        schema_definition={"fields": [{"name": "car_number", "type": "integer"}]},
+        document=document,
+        extraction_mode=ExtractionMode.SCHEMA_AWARE,
+    )
+
+    assert outcome.strategy == "schema_aware_llm"
+    assert outcome.metrics["fia_document_type"] == "summons"
+    assert outcome.metrics["fia_classification_method"] == "llm"
+    assert outcome.metrics["fia_classification_confidence"] == pytest.approx(0.72)
+    assert len(llm.calls) == 2

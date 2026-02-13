@@ -9,7 +9,7 @@ This document tracks the implementation progress of the Schema-Aware extraction 
 | Phase | Status | Progress |
 |-------|--------|----------|
 | Phase 1: Schema Registry | **Completed** | 100% |
-| Phase 2: Document Classification | Not Started | 0% |
+| Phase 2: Document Classification | **In Progress** | 67% |
 | Phase 3: Schema-Guided Extraction | Not Started | 0% |
 | Phase 4: Storage & Integration | Not Started | 0% |
 | Phase 5: UI Enhancements | Not Started | 0% |
@@ -99,9 +99,40 @@ prompt = registry.to_extraction_prompt(schemas)
 ```
 
 **Next Steps (Phase 2):**
-- Integrate classification into extraction agent
-- Add LLM fallback classification
-- Create classification tests
+- Connect classification metadata to schema-guided extraction prompts
+- Validate and tune classification confidence thresholds on real FIA docs
+- Expand fixture coverage for ambiguous decision/technical document names
+
+---
+
+## Phase 2: Document Classification
+
+**Goal:** Automatically identify FIA document types from filenames and content, then use this context in schema-aware extraction mode.
+
+### Tasks
+
+| Task | Status | File(s) | Notes |
+|------|--------|---------|-------|
+| Integrate classification into extraction agent | **Done** | `app/services/extraction_agents.py` | `SCHEMA_AWARE` now classifies FIA document type before extraction |
+| Add LLM fallback classification | **Done** | `app/services/fia_schemas/registry.py` | `classify_document(...)` now supports deterministic + LLM fallback |
+| Add classification tests | **Done** | `tests/services/test_fia_schema_registry.py`, `tests/services/test_extraction_agents.py` | Added focused unit tests for filename + LLM fallback paths |
+
+### Implementation Notes (2026-02-13)
+
+- `SCHEMA_AWARE` mode now records classification metrics:
+  - `fia_document_type`
+  - `fia_classification_method`
+  - `fia_classification_confidence`
+  - `fia_schema_ids`
+- Schema-aware LLM extraction now receives explicit FIA context payload:
+  - classification result (json-safe)
+  - selected schema IDs
+  - generated schema prompt
+- Classification order is now:
+  1. filename patterns
+  2. content indicators
+  3. LLM fallback (if enabled)
+  4. unknown fallback
 
 ---
 
@@ -203,5 +234,5 @@ apps/backend/app/
 
 ---
 
-*Last updated: 2024-12-29*
-*Phase 1 completed: Schema Registry fully implemented*
+*Last updated: 2026-02-13*
+*Current focus: Phase 2 document classification integration*

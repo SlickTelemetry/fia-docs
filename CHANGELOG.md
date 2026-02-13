@@ -14,3 +14,8 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Added LLM fallback classification path to `FIASchemaRegistry.classify_document(...)`.
 - Added schema-aware extraction metrics (document type, method, confidence, schema IDs).
 - Added schema-aware context payload for LLM-assisted extraction refinement.
+
+### 10:19 PST
+- Added unit tests for FIA classification registry fallback behavior.
+- Added unit tests for schema-aware extraction classification metrics and LLM fallback.
+- Updated implementation progress document to mark Phase 2 as in progress with completed tasks.
