@@ -59,11 +59,11 @@ This flow is useful for large documents or automated pipelines where files land 
 
 ## Python (NiceGUI) Frontend
 
-The backend now exposes a NiceGUI-powered operations console that mirrors the React SPA. It runs inside the FastAPI process and is enabled by default (`ENABLE_NICEGUI=true`).
+The backend exposes a NiceGUI-powered operations console. It runs inside the FastAPI process and is enabled by default (`ENABLE_NICEGUI=true`).
 
 1. Launch the API as usual (`uvicorn app.main:app --reload --port 8000`).
 2. Navigate to `http://localhost:8000/ui` to access the NiceGUI frontend.
-3. Use the same workflows as the React app: upload files, monitor progress, enqueue server-staged documents, inspect summaries/workflows, and select schemas.
+3. Use the UI workflows to upload files, monitor progress, enqueue server-staged documents, inspect summaries/workflows, and select schemas.
 
 To disable the embedded UI in environments where it is not needed, set `ENABLE_NICEGUI=false` in `.env`.
 

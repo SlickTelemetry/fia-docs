@@ -69,3 +69,10 @@ Tracks incremental implementation work for FIA schema-aware extraction.
   - validation status and coverage
 - Added extraction output refresh/caching for document-level UI metadata rendering.
 - Updated DB-backed extraction orchestrator test fixture to create an `ExtractionJob` row for FK correctness.
+
+### 11:31 PST
+- Removed React frontend service from Docker Compose (`infra/docker-compose.yml`, `infra/docker-compose.dev.yml`).
+- Removed frontend Docker build file (`infra/dockerfiles/frontend.Dockerfile`).
+- Updated root and backend READMEs to document NiceGUI as the active UI path.
+- Updated root `package.json` `dev` script to point users to backend NiceGUI.
+- Removed stale `apps/frontend/` ignore entry from `.gitignore`.

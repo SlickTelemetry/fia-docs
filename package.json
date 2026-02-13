@@ -7,7 +7,7 @@
   "scripts": {
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
-    "dev": "pnpm --filter frontend dev",
+    "dev": "echo \"React frontend removed. Start backend and open http://localhost:8000/ui\"",
     "build": "pnpm -r build",
     "format": "prettier --check \"**/*.{ts,tsx,js,json,md}\"",
     "format:write": "prettier --write \"**/*.{ts,tsx,js,json,md}\""

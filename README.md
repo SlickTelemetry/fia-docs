@@ -1,34 +1,32 @@
 # AI Extractor Monorepo
 
-Document intelligence platform that ingests source files, generates human-friendly summaries, and orchestrates downstream schema synthesis and extraction workflows. The repository is organized as a monorepo containing the FastAPI backend, a React/Vite frontend, shared packages, and infrastructure assets.
+Document intelligence platform that ingests source files, generates human-friendly summaries, and orchestrates downstream schema synthesis and extraction workflows. The repository is organized as a monorepo containing the FastAPI backend, NiceGUI UI, shared packages, and infrastructure assets.
 
 ## Tech Stack
 - **Backend:** FastAPI, SQLModel, Celery, PostgreSQL, Redis, MinIO
-- **Frontend:** React, Vite, Tailwind CSS, React Query
-- **Python UI:** NiceGUI console mounted at `/ui` for operations teams
+- **UI:** NiceGUI console mounted at `/ui` for operations teams
 - **Tooling:** Poetry, pnpm, Docker Compose, Alembic, LangChain
 
 ## Quick Start (Docker Compose)
-The fastest way to run the full stack is via the provided Compose file, which provisions the API, Celery worker, frontend, and required services (Postgres, Redis, MinIO).
+The fastest way to run the stack is via the provided Compose file, which provisions the API, Celery worker, NiceGUI UI (served by backend), and required services (Postgres, Redis, MinIO).
 
 1. Create environment files from the examples:
    ```bash
    cp apps/backend/.env.example apps/backend/.env
-   cp apps/frontend/.env.example apps/frontend/.env
    ```
    Update the backend `.env` with API keys or storage credentials as needed.
 
 2. Build and start the stack from the repository root:
    ```bash
-   docker compose -f infra/docker-compose.yml up backend worker frontend postgres redis minio -d
+   docker compose -f infra/docker-compose.yml up backend worker postgres redis minio -d
    ```
 
    - (DEV Stack): For logs and watch files
       ```bash 
       docker compose -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up --build
       ```
-   The backend is available at `http://localhost:8000`, the frontend at `http://localhost:5173`, and the MinIO console at `http://localhost:9001` (user/pass `minioadmin`).
-   The Python NiceGUI console mirrors the React app and is reachable at `http://localhost:8000/ui` whenever the backend is running with `ENABLE_NICEGUI=true` (default).
+   The backend is available at `http://localhost:8000`, and the MinIO console at `http://localhost:9001` (user/pass `minioadmin`).
+   The NiceGUI console is reachable at `http://localhost:8000/ui` whenever the backend is running with `ENABLE_NICEGUI=true` (default).
 
 3. Apply database migrations (once the containers are up):
    ```bash
@@ -66,7 +64,7 @@ docker compose -f infra/docker-compose.yml up postgres redis minio -d
 ```
 
 ### 4. Configure Environment Files
-Populate `apps/backend/.env` and `apps/frontend/.env` using the `.env.example` templates. When running the backend directly on macOS/Linux, point the database and redis hosts to `localhost`, and set `OPENLM_*` endpoints to `http://127.0.0.1:<port>` if the LLM runs locally.
+Populate `apps/backend/.env` using the `.env.example` template. When running the backend directly on macOS/Linux, point the database and redis hosts to `localhost`, and set `OPENLM_*` endpoints to `http://127.0.0.1:<port>` if the LLM runs locally.
 If you plan to ingest server-side documents, ensure `SERVER_SOURCE_DIRECTORY` points to a real folder and place files there before calling the “from server” ingestion endpoint.
 
 ### 5. Run the Backend API
@@ -87,30 +85,20 @@ cd apps/backend
 poetry run alembic upgrade head
 ```
 
-### 8. Run the Frontend
-```bash
-cd apps/frontend
-pnpm install    # no-op if bootstrap already ran
-pnpm dev        # Vite dev server at http://localhost:5173
-```
-If you prefer a production build, run `pnpm build` and serve the output with `pnpm preview`.
-
 ## Environment Configuration
 - `apps/backend/.env.example` lists all required backend variables, including database/broker URLs, object storage credentials, and LLM provider settings.
-- `apps/frontend/.env.example` exposes `VITE_API_BASE_URL` for API calls and websocket streams.
 - Secrets should remain in `.env` files and not be committed to version control.
 
 ## Project Structure
 ```text
 .
 ├─ apps/
-│  ├─ backend/            # FastAPI service, Celery workers, ORM models, Alembic migrations
-│  └─ frontend/           # React/Vite SPA, shared UI components, routing, state management
+│  └─ backend/            # FastAPI service, Celery workers, ORM models, Alembic migrations, NiceGUI
 ├─ docs/                  # Architecture notes, development workflows, design docs
 ├─ infra/
 │  ├─ docker-compose*.yml # Compose definitions for production + dev stacks
-│  └─ dockerfiles/        # Docker build contexts for backend and frontend images
-├─ packages/              # Shared TypeScript/JavaScript packages consumed by the frontend
+│  └─ dockerfiles/        # Docker build contexts
+├─ packages/              # Shared JavaScript/TypeScript packages
 ├─ scripts/
 │  └─ bootstrap.sh        # Installs pnpm workspaces and Poetry dependencies
 ├─ storage/               # Default local storage for uploads, vector indexes, checkpoints
@@ -121,8 +109,6 @@ If you prefer a production build, run `pnpm build` and serve the output with `pn
 
 ## Common Tasks
 - **Backend tests:** `cd apps/backend && poetry run pytest`
-- **Frontend tests:** `cd apps/frontend && pnpm test`
-- **Lint frontend:** `pnpm lint`
 - **Regenerate requirements:** managed automatically via Poetry and pnpm workspaces
 
-Refer to the service-specific READMEs in `apps/backend` and `apps/frontend` for additional commands, development tips, and troubleshooting guidance.
+Refer to the backend README in `apps/backend` for additional commands, development tips, and troubleshooting guidance.

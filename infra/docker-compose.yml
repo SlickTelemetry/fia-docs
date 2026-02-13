@@ -74,17 +74,6 @@ services:
       - redis
       - minio
 
-  frontend:
-    build:
-      context: ../
-      dockerfile: infra/dockerfiles/frontend.Dockerfile
-    environment:
-      VITE_API_BASE_URL: http://localhost:8000/api/v1
-    ports:
-      - "5173:4173"
-    depends_on:
-      - backend
-
 volumes:
   postgres_data:
   minio_data:
