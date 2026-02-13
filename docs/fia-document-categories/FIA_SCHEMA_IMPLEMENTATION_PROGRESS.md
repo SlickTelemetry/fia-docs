@@ -10,9 +10,9 @@ This document tracks the implementation progress of the Schema-Aware extraction 
 |-------|--------|----------|
 | Phase 1: Schema Registry | **Completed** | 100% |
 | Phase 2: Document Classification | **Completed** | 100% |
-| Phase 3: Schema-Guided Extraction | **In Progress** | 75% |
-| Phase 4: Storage & Integration | **In Progress** | 80% |
-| Phase 5: UI Enhancements | **In Progress** | 40% |
+| Phase 3: Schema-Guided Extraction | **Completed** | 100% |
+| Phase 4: Storage & Integration | **Completed** | 100% |
+| Phase 5: UI Enhancements | **Completed** | 100% |
 
 ---
 
@@ -192,8 +192,8 @@ prompt = registry.to_extraction_prompt(schemas)
 | Task | Status | File(s) | Notes |
 |------|--------|---------|-------|
 | Show classification + schema metadata in document detail | **Done** | `app/nicegui/components/documents.py` | Displays type, method, confidence, schema IDs, validation summary |
-| Add schema browser component for FIA registry | Not Started | `app/nicegui/components` | Planned dedicated FIA schema browser remains open |
-| Add extraction results panel enhancements | Not Started | `app/nicegui/components` | Planned richer extraction-results level visualization remains open |
+| Add schema browser component for FIA registry | **Done** | `app/nicegui/components/fia_schemas.py`, `app/nicegui/components/layout.py` | Added interactive document-type schema browser with composition, patterns, indicators, and field-level view |
+| Add extraction results panel enhancements | **Done** | `app/nicegui/components/extraction_results.py`, `app/nicegui/components/layout.py` | Added extraction-results insights panel with validation filters, metadata chips, and payload JSON preview |
 
 ---
 
@@ -296,4 +296,4 @@ apps/backend/app/
 ---
 
 *Last updated: 2026-02-13*
-*Current focus: Phase 2 document classification integration*
+*Current focus: All planned FIA schema implementation phases completed*

@@ -76,3 +76,31 @@ Tracks incremental implementation work for FIA schema-aware extraction.
 - Updated root and backend READMEs to document NiceGUI as the active UI path.
 - Updated root `package.json` `dev` script to point users to backend NiceGUI.
 - Removed stale `apps/frontend/` ignore entry from `.gitignore`.
+
+### 11:35 PST
+- Added FIA schema browser panel in NiceGUI:
+  - New component: `apps/backend/app/nicegui/components/fia_schemas.py`
+  - Dashboard integration in `apps/backend/app/nicegui/components/layout.py`
+- Added document-type inspection support for:
+  - schema composition IDs
+  - filename patterns
+  - content indicators
+  - field-level schema details
+
+### 11:37 PST
+- Added extraction-results insights panel in NiceGUI:
+  - New component: `apps/backend/app/nicegui/components/extraction_results.py`
+  - Dashboard integration in `apps/backend/app/nicegui/components/layout.py`
+- Added extraction-result visualization capabilities:
+  - validation status filtering
+  - FIA metadata chips (document type, method, confidence, strategy)
+  - schema usage chips
+  - validation coverage/error/warning summary
+  - payload JSON preview panel
+
+### 11:39 PST
+- Updated implementation status document to reflect completion:
+  - Phase 3 marked Completed (100%)
+  - Phase 4 marked Completed (100%)
+  - Phase 5 marked Completed (100%)
+- Updated Phase 5 task table entries to Done with concrete file references.
